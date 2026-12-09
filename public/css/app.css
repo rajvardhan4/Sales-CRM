@@ -537,7 +537,7 @@ input::placeholder, textarea::placeholder { color: var(--label-3); }
 .option.on { background: var(--blue); color: #fff; font-weight: 600; }
 
 /* toggle switch */
-.switch { position: relative; width: 51px; height: 31px; flex-shrink: 0; }
+.switch, .field-row label.switch { position: relative; width: 51px; min-width: 51px; height: 31px; flex-shrink: 0; display: inline-block; }
 .switch input { opacity: 0; width: 100%; height: 100%; position: absolute; margin: 0; cursor: pointer; z-index: 1; }
 .switch span { position: absolute; inset: 0; background: var(--fill-2); border-radius: 16px; transition: background 0.2s; }
 .switch span::after { content: ""; position: absolute; top: 2px; left: 2px; width: 27px; height: 27px; border-radius: 50%; background: #fff; box-shadow: 0 3px 8px rgba(0,0,0,.15), 0 3px 1px rgba(0,0,0,.06); transition: transform 0.2s; }

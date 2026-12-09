@@ -247,3 +247,5 @@ My task for you now: <DESCRIBE THE TASK HERE>
 - **2026-12-09** — Show/hide (eye) button on every password field (login, first-run setup, change password,
   add/edit team member) via `passwordField()` in `public/js/ui.js`; password is re-hidden on submit.
   Roles documented by who uses them; role permissions verified end-to-end.
+- **2026-12-09** — Fixed iOS toggle switch inside form rows (label width rule stretched it, knob did not slide);
+  added a visible "Add Team Member" button on Team for admins. Deploy bundle: `npm run bundle` → `deploy/sales-crm.zip`.

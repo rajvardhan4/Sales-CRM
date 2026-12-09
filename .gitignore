@@ -9,3 +9,6 @@ data/
 *.tsv
 npm-debug.log*
 .DS_Store
+
+# deploy bundles and env files made for hosting (contain secrets)
+deploy/

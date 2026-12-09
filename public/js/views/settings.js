@@ -100,7 +100,10 @@ export async function usersView() {
   const f = frame({ title: 'Team', back: { href: '#/settings', label: 'Settings' },
     right: isAdmin() ? h('button', { class: 'nav-btn', type: 'button', 'aria-label': 'Add member', onClick: () => userSheet(null) }, icon('plus')) : null });
   const users = await api('/users');
-  f.content.append(section(null, list(...users.map((u) => h(isAdmin() ? 'button' : 'div', { class: 'row with-avatar', type: isAdmin() ? 'button' : null, onClick: isAdmin() ? () => userSheet(u) : null },
+  if (isAdmin()) {
+    f.content.append(h('button', { class: 'btn tinted mt8', type: 'button', onClick: () => userSheet(null) }, icon('plus'), 'Add Team Member'));
+  }
+  f.content.append(section(isAdmin() ? `Members (${users.length})` : null, list(...users.map((u) => h(isAdmin() ? 'button' : 'div', { class: 'row with-avatar', type: isAdmin() ? 'button' : null, onClick: isAdmin() ? () => userSheet(u) : null },
     avatar(u.name),
     h('div', { class: 'row-body' }, h('div', { class: 'row-title' }, `${u.name}${u.is_active ? '' : ' (disabled)'}`),
       h('div', { class: 'row-sub' }, `${u.role} · ${u.email}`)),
