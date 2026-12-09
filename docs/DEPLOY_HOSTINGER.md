@@ -38,7 +38,9 @@ Hostinger panel labels change from time to time — if a button is named slightl
 ### 3. First admin
 - Open `https://crm.yourdomain.com` → it shows **Create Admin** → enter the `SETUP_TOKEN`, your name, email, password.
 - Then **remove `SETUP_TOKEN`** from the environment and restart. (Setup is also impossible once any user exists.)
-- Alternative with SSH: `npm run create-admin -- --email you@company.com --name "Your Name"`.
+- Alternative with SSH: `npm run create-admin -- --email you@company.com --name "Your Name"`
+  (a plain username such as `--email admin` also works). In production the password must be 10+ characters
+  with letters and numbers.
 
 ### 4. Import leads
 - In Google Sheets: **File → Download → Microsoft Excel (.xlsx)** (keeps all monthly tabs).

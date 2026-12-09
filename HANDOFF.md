@@ -236,3 +236,6 @@ My task for you now: <DESCRIBE THE TASK HERE>
   `allowPublicKeyRetrieval` only for localhost DBs + optional `DB_SSL` for remote DBs; HTTPS redirect only when
   `X-Forwarded-Proto: http` (avoids loops behind Hostinger's proxy); dry-run import scores new campaigns;
   dark-mode segmented control highlight. Added smoke-test script and team user guide.
+- **2026-12-09** — Login accepts an email **or a plain username** (owner asked for admin login `test`).
+  `create-admin --email <username>` works; `--allow-weak` permits a short password **only when NODE_ENV is not
+  production** (local testing). Production still enforces 10+ chars with letters + numbers.

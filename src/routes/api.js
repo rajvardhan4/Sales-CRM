@@ -39,11 +39,12 @@ const loginLimiter = rateLimit({
 });
 
 api.post('/auth/login', loginLimiter, ah(async (req, res) => {
-  const body = parse(z.object({ email: z.string().email().max(190), password: z.string().min(1).max(200) }), req.body);
+  // "email" may also be a plain username (e.g. an admin created with `create-admin --email admin`).
+  const body = parse(z.object({ email: z.string().trim().min(1).max(190), password: z.string().min(1).max(200) }), req.body);
   const r = await verifyLogin(body.email, body.password);
   if (!r.ok) {
     await audit(req, 'login_failed', 'user', null, { email: body.email.toLowerCase() });
-    return res.status(401).json({ error: r.locked ? 'Account temporarily locked after too many attempts. Try again in 15 minutes.' : 'Wrong email or password.' });
+    return res.status(401).json({ error: r.locked ? 'Account temporarily locked after too many attempts. Try again in 15 minutes.' : 'Wrong email/username or password.' });
   }
   const csrf = await createSession(res, r.user, req);
   req.user = { id: r.user.id };

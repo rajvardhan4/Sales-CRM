@@ -28,7 +28,7 @@ function authCard(title, subtitle, fields, buttonLabel, onSubmit, footer) {
 
 export function loginView(onSignedIn) {
   return authCard('Sales Pipeline', 'Sign in to continue', [
-    h('input', { class: 'input', name: 'email', type: 'email', placeholder: 'Email', autocomplete: 'username', required: true, autocapitalize: 'none', spellcheck: 'false' }),
+    h('input', { class: 'input', name: 'email', type: 'text', inputmode: 'email', placeholder: 'Email or username', autocomplete: 'username', required: true, autocapitalize: 'none', spellcheck: 'false' }),
     h('input', { class: 'input', name: 'password', type: 'password', placeholder: 'Password', autocomplete: 'current-password', required: true }),
   ], 'Sign In', async (fd) => {
     const data = await api('/auth/login', { method: 'POST', body: { email: fd.get('email'), password: fd.get('password') } });
