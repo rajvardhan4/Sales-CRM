@@ -31,6 +31,8 @@ const S = (d, vb = '0 0 24 24') =>
 const F = (d, vb = '0 0 24 24') => `<svg viewBox="${vb}" fill="currentColor" aria-hidden="true">${d}</svg>`;
 
 const ICONS = {
+  eye: S('<path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>'),
+  'eye-off': S('<path d="M3 3l18 18"/><path d="M10.6 5.1A10.7 10.7 0 0 1 12 5c6.4 0 10 7 10 7a17.6 17.6 0 0 1-3.2 4.1M6.6 6.6C3.7 8.4 2 12 2 12s3.6 7 10 7a10 10 0 0 0 5.4-1.6"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/>'),
   home: S('<path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V20a1 1 0 0 0 1 1h4v-6h4v6h4a1 1 0 0 0 1-1V9.5"/>'),
   today: S('<rect x="3" y="4.5" width="18" height="16.5" rx="3"/><path d="M3 9.5h18M8 2.5v4M16 2.5v4"/><path d="m9 15 2 2 4-4"/>'),
   people: S('<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.6-3.6 3.3-5.5 6.5-5.5s5.9 1.9 6.5 5.5"/><circle cx="17" cy="9" r="2.6"/><path d="M17 14.3c2.4.2 4 1.7 4.5 4.7"/>'),
@@ -76,6 +78,29 @@ export function icon(name, cls = '') {
   span.style.display = 'contents';
   span.innerHTML = ICONS[name] || ''; // static, trusted SVG markup only
   return span;
+}
+
+// Wraps a password <input> with an eye button that shows / hides what was typed.
+// Returns the wrapper; keep using the original input for its value.
+export function passwordField(input) {
+  const btn = h('button', { type: 'button', class: 'pw-eye', 'aria-label': 'Show password', 'aria-pressed': 'false', title: 'Show password' }, icon('eye'));
+  let hooked = false;
+  btn.addEventListener('click', () => {
+    // Hide the password again when its form is submitted, so it is not left visible on screen.
+    if (!hooked && input.form) {
+      hooked = true;
+      input.form.addEventListener('submit', () => { if (input.type === 'text') btn.click(); });
+    }
+    const show = input.type === 'password';
+    input.type = show ? 'text' : 'password';
+    const label = show ? 'Hide password' : 'Show password';
+    btn.setAttribute('aria-label', label);
+    btn.setAttribute('aria-pressed', String(show));
+    btn.title = label;
+    btn.replaceChildren(icon(show ? 'eye-off' : 'eye'));
+    input.focus({ preventScroll: true });
+  });
+  return h('div', { class: 'pw-wrap' }, input, btn);
 }
 
 export function chevron() {

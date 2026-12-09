@@ -1,5 +1,5 @@
 import { api } from '../api.js';
-import { h, icon } from '../ui.js';
+import { h, icon, passwordField } from '../ui.js';
 
 function authCard(title, subtitle, fields, buttonLabel, onSubmit, footer) {
   const err = h('p', { class: 'form-error', role: 'alert' });
@@ -29,7 +29,7 @@ function authCard(title, subtitle, fields, buttonLabel, onSubmit, footer) {
 export function loginView(onSignedIn) {
   return authCard('Sales Pipeline', 'Sign in to continue', [
     h('input', { class: 'input', name: 'email', type: 'text', inputmode: 'email', placeholder: 'Email or username', autocomplete: 'username', required: true, autocapitalize: 'none', spellcheck: 'false' }),
-    h('input', { class: 'input', name: 'password', type: 'password', placeholder: 'Password', autocomplete: 'current-password', required: true }),
+    passwordField(h('input', { class: 'input', name: 'password', type: 'password', placeholder: 'Password', autocomplete: 'current-password', required: true })),
   ], 'Sign In', async (fd) => {
     const data = await api('/auth/login', { method: 'POST', body: { email: fd.get('email'), password: fd.get('password') } });
     await onSignedIn(data);
@@ -44,10 +44,10 @@ export function setupView(onSignedIn, enabled) {
       h('p', { class: 'subhead secondary center mt8' }, 'No admin account exists yet. On the server run "npm run create-admin", or set SETUP_TOKEN in the environment and reload this page.')));
   }
   return authCard('Create Admin', 'First-time setup. You need the SETUP_TOKEN from the server settings.', [
-    h('input', { class: 'input', name: 'setup_token', type: 'password', placeholder: 'Setup token', required: true, autocomplete: 'off' }),
+    passwordField(h('input', { class: 'input', name: 'setup_token', type: 'password', placeholder: 'Setup token', required: true, autocomplete: 'off' })),
     h('input', { class: 'input', name: 'name', placeholder: 'Your name', required: true, autocomplete: 'name' }),
     h('input', { class: 'input', name: 'email', type: 'email', placeholder: 'Email', required: true, autocomplete: 'username', autocapitalize: 'none' }),
-    h('input', { class: 'input', name: 'password', type: 'password', placeholder: 'Password (10+ chars, letters + numbers)', required: true, autocomplete: 'new-password', minlength: '10' }),
+    passwordField(h('input', { class: 'input', name: 'password', type: 'password', placeholder: 'Password (10+ chars, letters + numbers)', required: true, autocomplete: 'new-password', minlength: '10' })),
   ], 'Create Admin', async (fd) => {
     const data = await api('/setup', { method: 'POST', body: Object.fromEntries(fd) });
     await onSignedIn(data);

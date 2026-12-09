@@ -678,3 +678,15 @@ table.t th:first-child, table.t td:first-child { text-align: left; max-width: 26
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
 }
+
+/* password show / hide */
+.pw-wrap { position: relative; display: flex; align-items: center; flex: 1; min-width: 0; width: 100%; }
+.pw-wrap input { flex: 1; min-width: 0; padding-right: 48px; }
+.pw-eye {
+  position: absolute; right: 2px; top: 50%; transform: translateY(-50%);
+  width: 44px; height: 44px; display: grid; place-items: center;
+  border: 0; background: none; color: var(--label-2); cursor: pointer; border-radius: 10px;
+}
+.pw-eye svg { width: 21px; height: 21px; }
+.pw-eye:active { opacity: 0.5; }
+.pw-eye:focus-visible { outline: 2px solid var(--blue); outline-offset: -4px; }

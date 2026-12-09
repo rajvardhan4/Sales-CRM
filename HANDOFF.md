@@ -105,7 +105,12 @@ docs/DEPLOY_HOSTINGER.md   Step-by-step deployment
 - Pipeline stages: `new → attempted → connected → qualified → meeting_booked → proposal → won | lost | junk`.
 - Logging an outcome moves the stage automatically, forward only (`src/constants.js → stageAfterOutcome`).
 
-### Roles
+### Roles (who uses what)
+- **Admin** = owner/boss (and whoever runs the CRM). **Manager** = sales manager / team lead. **Caller** = telecallers.
+- **Only admins give access**: Settings → Team & Access → `+` → name, email, role (Admin / Manager / Caller), temporary password.
+  Admins can promote/demote anyone, disable access (signs them out + revokes Claude tokens), and cannot remove their own admin access, so at least one admin always exists.
+- Verified 2026-12-09 with a 21-check role test (managers/callers get 403 on user management, audit log; callers on export/assign/team).
+
 | Role | Can |
 |---|---|
 | caller | See own + unassigned leads, log activities, take unassigned leads (auto-assigned when they log on one) |
@@ -239,3 +244,6 @@ My task for you now: <DESCRIBE THE TASK HERE>
 - **2026-12-09** — Login accepts an email **or a plain username** (owner asked for admin login `test`).
   `create-admin --email <username>` works; `--allow-weak` permits a short password **only when NODE_ENV is not
   production** (local testing). Production still enforces 10+ chars with letters + numbers.
+- **2026-12-09** — Show/hide (eye) button on every password field (login, first-run setup, change password,
+  add/edit team member) via `passwordField()` in `public/js/ui.js`; password is re-hidden on submit.
+  Roles documented by who uses them; role permissions verified end-to-end.

@@ -1,5 +1,5 @@
 import { api, state, isManager, isAdmin, loadMeta } from '../api.js';
-import { h, icon, chevron, avatar, toast, openSheet, fmtDateTime, relTime, copyText, confirmAction, emptyState } from '../ui.js';
+import { h, icon, chevron, avatar, toast, passwordField, openSheet, fmtDateTime, relTime, copyText, confirmAction, emptyState } from '../ui.js';
 import { frame, section, list } from './frame.js';
 import { rerender, signedOut } from '../app.js';
 
@@ -52,9 +52,9 @@ export async function passwordView() {
     } catch (e) { toast(e.message, 'error'); } finally { btn.disabled = false; }
   });
   f.content.append(section(null, list(
-    h('div', { class: 'field-row' }, h('label', {}, 'Current'), cur),
-    h('div', { class: 'field-row' }, h('label', {}, 'New'), n1),
-    h('div', { class: 'field-row' }, h('label', {}, 'Verify'), n2))), btn);
+    h('div', { class: 'field-row' }, h('label', {}, 'Current'), passwordField(cur)),
+    h('div', { class: 'field-row' }, h('label', {}, 'New'), passwordField(n1)),
+    h('div', { class: 'field-row' }, h('label', {}, 'Verify'), passwordField(n2)))), btn);
   return f.el;
 }
 
@@ -73,7 +73,7 @@ function userSheet(user) {
         h('div', { class: 'field-row' }, h('label', {}, 'Name'), name),
         h('div', { class: 'field-row' }, h('label', {}, 'Email'), email),
         h('div', { class: 'field-row' }, h('label', {}, 'Role'), role),
-        h('div', { class: 'field-row' }, h('label', {}, 'Password'), pw),
+        h('div', { class: 'field-row' }, h('label', {}, 'Password'), passwordField(pw)),
         user ? h('div', { class: 'field-row' }, h('label', {}, 'Active'), h('div', { class: 'grow' }), h('label', { class: 'switch' }, active, h('span'))) : null),
       h('div', { class: 'section-footer' }, 'Callers see their own leads and unassigned leads. Managers see everything, import leads and see reports. Admins also manage the team. Share the password privately; they can change it in Settings.')),
     onDone: async () => {
