@@ -261,8 +261,9 @@ Done:
       real worker + Ollama 0.40 on this PC (12 GB RAM, RTX 2050): TTS sales call → Whisper → `llama3.2:3b` verdict
       (Hot, interest 80, 7 s warm) → logged on the lead (`via local_ai`), stage + follow-up set. Retry re-runs local AI;
       waiting state when the model is missing; engine switch clears waiting errors; wrong-shape answer → 422 + retry;
-      no key 401, unclaimed 409, invalid engine 400. Unit tests 12/12. **Default `qwen2.5:7b` not yet run** (was
-      still downloading) — test it on the real worker PC with 5–10 real calls.
+      no key 401, unclaimed 409, invalid engine 400. Unit tests 12/12. Default `qwen2.5:7b` on the same call: Hot,
+      interest 80, follow-up tomorrow, 4 correct key points, 79 s (incl. model load). Still to check on the real worker
+      PC with 5–10 real Hindi/Hinglish calls (the test call was English TTS).
 
 Next (in priority order):
 1. Deploy to Hostinger (follow `docs/DEPLOY_HOSTINGER.md`), create admin, import the 3 tabs, add telecallers.
