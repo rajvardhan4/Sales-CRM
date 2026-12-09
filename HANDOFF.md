@@ -74,7 +74,7 @@ server.js                  Entry point: security headers, rate limits, routes, s
 src/config.js              Env vars (fails fast if DB_USER/DB_NAME missing)
 src/db.js                  mysql2 pool (UTC, no multi-statements), query helpers, transactions
 src/schema.js              Migrations (append-only list). Tables: users, sessions, api_tokens, campaigns, leads, activities, audit_log,
-                           app_settings, call_recordings (migration 2)
+                           app_settings, call_recordings (migration 2), drive_files (migration 5)
 src/migrate.js             Runs pending migrations (also on every server start)
 src/constants.js           Stages, outcomes, activity types, score labels, auto stage-transition rules
 src/security.js            Login (bcrypt + lockout), sessions (hashed), CSRF, roles, API tokens (hashed), audit log
@@ -90,7 +90,11 @@ src/services/xlsx.js       Safe in-memory .xlsx reader (zip-bomb guard)
 src/services/scoring.js    Rule-based 0–100 score with reasons
 src/services/time.js       "Today" in Asia/Kolkata while DB is UTC
 src/services/calls.js      Call recordings: settings, worker key, file-name parsing (number + time), lead matching, queue, cleanup
-src/services/call-analysis.js  Verdict on a transcript: Claude structured output, or local AI (Ollama on the worker PC) jobs; logs the call on the lead
+src/services/call-analysis.js  Verdict on a transcript: online AI (Groq), Claude, or local AI (Ollama on the worker PC) jobs; logs the call on the lead
+src/services/call-pipeline.js  Server-side pipeline (no PC): Google Drive folder fetch + online transcription queue (tickCalls, every 2 min)
+src/services/google-drive.js   Read-only Drive client with a service account (JWT RS256 → token; list folder, download)
+src/services/online-ai.js      Groq: Whisper large-v3 transcription + JSON-schema verdict, 429 back-off
+src/services/secrets.js        AES-256-GCM for keys pasted in the app (key from SETTINGS_SECRET, else DB_PASSWORD)
 worker/transcribe.py       Python worker (faster-whisper + optional Ollama verdict, runs on our own PC/VPS — no paid API). See worker/README.md
 public/index.html          SPA shell (no inline scripts/styles — CSP)
 public/css/app.css         iOS-style design system (light + dark, blur materials, SF type scale)
@@ -102,6 +106,7 @@ scripts/                   migrate, create-admin, import-file (CLI), smoke-test 
 docs/USER_GUIDE.md         Hinglish guide for telecallers/managers (share with the team)
 tests/core.test.js         Unit tests for importer, scoring, pipeline rules, xlsx reader, timezones
 tests/calls.test.js        Unit tests for recording file-name parsing + local AI schema
+tests/online.test.js       Unit tests for secret encryption, Drive folder links, service-account key checks
 docs/DEPLOY_HOSTINGER.md   Step-by-step deployment
 ```
 
@@ -170,6 +175,20 @@ same number. Transcription must be **self-hosted** (no paid speech-to-text API).
    owner's own number). Worker only sends files modified after its first run (`WATCH_SINCE` overrides), waits 30 s
    for syncing to settle, remembers sent files in `worker/.watch-state.json`. Auto calls are logged as the lead's
    owner (else first admin).
+8. **Server-side pipeline, no PC (owner's final choice 2026-12-10, "Option A"):** phone → Autosync → Google Drive
+   folder (e.g. *Client Calls*) → the CRM itself reads that folder with a Google **service account** shared on the
+   folder as Viewer (`drive.readonly`; key JSON pasted by the admin, stored AES-GCM encrypted in `app_settings.drive`)
+   every 2 min (`tickCalls` in `call-pipeline.js`; also after uploads/retry and on "Check now"). Files changed in the
+   last 7 days (and after `since` = connect time − 24 h) in the folder + 2 levels of sub-folders; non-audio / >60 MB
+   ignored; files younger than 30 s wait; each Drive file id is remembered in `drive_files` so nothing is taken twice;
+   `source='drive'` + `auto_only_leads`. Then **online transcription** (`transcribe_by`: auto/online/worker; auto =
+   online when a Groq key exists): Groq `whisper-large-v3` `verbose_json` → `[mm:ss]` lines; 3 per run; 429/5xx/network
+   → back to `pending` without using an attempt + pause (retry-after, 30 s–30 min); 413/415 (>25 MB, amr/3gp) → failed
+   with a message (use the worker for those). Verdict engine `online` = Groq `openai/gpt-oss-120b` with
+   `response_format: json_schema strict` (same `localAnalysisSchema`, transcript capped at 12k chars), zod-validated,
+   `by: 'online:<model>'`, activity `via 'online_ai'`. `ai_engine` auto = Claude key → claude, else Groq key → online,
+   else local. When transcription is online, `/worker/next` returns 204 (worker idles). Key: `GROQ_API_KEY` env wins,
+   else the encrypted `groq_key` setting (checked against Groq's `/models` before saving; only the last 4 chars shown).
 Statuses: `pending → transcribing → transcribed → analyzing → done` (or `failed`).
 
 ---
@@ -222,13 +241,18 @@ Deployment: **see `docs/DEPLOY_HOSTINGER.md`.**
   cannot act); the local model's answer is untrusted input: zod-validated and length-clamped before use. The worker
   gets a review prompt only for a call it claimed (`status='analyzing'`), and can only answer that one.
   Audio auto-deleted after the retention period. Auto-fetched personal calls (no lead) are never stored. Settings + key changes + uploads + deletes are audited.
+- Keys pasted in the app (Groq API key, Google service-account JSON): admin-only routes, zod-validated, checked with
+  the provider before saving, stored **AES-256-GCM encrypted** (key from `SETTINGS_SECRET`, else `DB_PASSWORD`),
+  never returned to the browser (only the last 4 chars / the service-account email). Drive access is read-only and
+  only to the one folder shared with the service account; in production the key's `token_uri` must be Google's.
+  Drive downloads are size-capped while streaming. Audio + transcripts go to Groq only when the online engine is used.
 - First admin: CLI `npm run create-admin`, or browser setup that works **only** while no users exist **and** `SETUP_TOKEN` (16+ chars) is set.
 
 ---
 
 ## 7. Status (update every session)
 
-**Date:** 2026-12-09 — **v1.0 built in one session.**
+**Date:** 2026-12-10 — v1.0 + call recordings without any PC (Drive folder + online AI).
 
 Done:
 - [x] Requirements understood, sheet analysed (§2)
@@ -268,6 +292,14 @@ Done:
       dropped in → worker picked it up → lead matched → Whisper → qwen verdict → logged, no manual upload. Qwen once
       returned interest 3 for a Hot call (1–5 scale); the local prompt now spells out the 0–100 scale (re-run: 80).
 
+- [x] **Option A — no PC: Google Drive folder → CRM → Groq online AI** (2026-12-10): tested locally end-to-end with a
+      mock Google OAuth/Drive + Groq server (signed JWT accepted, folder listed, files downloaded; chat answered by a
+      real local model behind the mock): Drive file → matched lead → transcript → verdict Hot / interest 85 → logged
+      `via online_ai`, stage Qualified, follow-up tomorrow 11:00; personal number skipped and not stored; `.txt`
+      ignored; nothing taken twice; secrets not in any response and stored encrypted; bad key 400, not-a-key 400,
+      unshared folder 404. Unit tests 15/15. UI checked at 375px. **Not yet tested against the real Google and Groq
+      APIs** (no keys locally) — first real test on Hostinger with the owner's Drive folder + Groq key.
+
 Next (in priority order):
 1. Deploy to Hostinger (follow `docs/DEPLOY_HOSTINGER.md`), create admin, import the 3 tabs, add telecallers.
 2. Connect Claude Desktop for the boss using a token (Settings → Claude Connector).
@@ -275,11 +307,11 @@ Next (in priority order):
 4. **Meta Lead Ads webhook** → leads arrive automatically (needs Meta Business app + page access token).
 5. WhatsApp templates / click-to-WhatsApp with pre-filled message per campaign.
 6. Per-campaign custom stages (the `campaigns.settings` JSON column is reserved for this).
-7. **Call recordings — go live:** set `RECORDINGS_DIR` on Hostinger (and `ANTHROPIC_API_KEY` only if Claude is
-   wanted), add the company number, create the worker key, run `worker/transcribe.py` on an always-on PC/VPS with
-   Ollama + `qwen2.5:7b` (`small` Whisper model to start, `medium` if Hindi quality is weak). Check 5–10 real local-AI
-   verdicts; if they are often wrong, try a bigger model or switch the engine to Claude. Test with 2–3 real calls; check the file-name format of the team's phone brand matches
-   `parseRecordingName` (add a pattern + unit test if not).
+7. **Call recordings — go live (no PC):** set `RECORDINGS_DIR` + `SETTINGS_SECRET` on Hostinger, then Call Recording
+   Setup: connect the Drive folder (service account, see docs/DEPLOY_HOSTINGER.md), paste the Groq key, add the
+   company number; set up each phone (steps on the page). Test with 2–3 real calls: check the phone's file names match
+   `parseRecordingName` (add a pattern + unit test if not) and that the format is one Groq accepts (m4a/mp3/wav/ogg —
+   not amr/3gp). Check 5–10 real Hinglish verdicts. The worker PC (Whisper + Ollama) remains an optional fallback.
 8. **Own Android helper app** (optional, later): would replace Autosync + Google Drive with a direct upload to
    `/worker/upload`-style endpoint per phone. iPhone cannot record calls through apps.
 9. **WhatsApp** on the same company number (owner's plan): WhatsApp Business API / Cloud API → messages logged as activities.
@@ -291,6 +323,8 @@ Known limitations:
 - Call recordings: phones store recordings in brand-specific places and names; numbers saved only as a contact name
   (no digits in the file name) cannot be matched automatically — link them by hand or type the number on upload.
 - The worker processes one recording at a time; run a second copy on another machine for more throughput.
+- Online AI (Groq free plan): 25 MB per file, no amr/3gp, daily limits (the queue pauses and continues by itself).
+  Drive fetch looks back 7 days only; if the server was off longer, older files are not taken.
 
 ---
 
@@ -367,3 +401,11 @@ My task for you now: <DESCRIBE THE TASK HERE>
   footer shows which AI wrote it. Worker v1.1. Only the worker PC installs anything; the team just uses the website.
 - **2026-12-09** — Local AI prompt states the 0–100 interest scale (qwen2.5:7b once answered on a 1–5 scale).
   Auto-fetch verified end-to-end through a real Google Drive for desktop folder.
+- **2026-12-10** — **Call recordings without any PC (owner: "phone ya PC mein koi setup nahi").** The CRM server reads
+  the Google Drive folder itself (service account, `src/services/google-drive.js`, migration 5 `drive_files`) and gets
+  the transcript + verdict from the free Groq online AI (`src/services/online-ai.js`); pipeline in
+  `src/services/call-pipeline.js` (every 2 min + "Check now"). Settings `transcribe_by` (auto/online/worker),
+  `stt_language`, `ai_engine` gains `online`. Admin-pasted keys stored encrypted (`src/services/secrets.js`,
+  `SETTINGS_SECRET`). Routes `PUT/DELETE /api/calls/drive`, `PUT/DELETE /api/calls/online-key`, `POST /api/calls/check-now`.
+  Setup page: Drive folder + Online AI sections at the top, phone steps, worker marked optional; "Drive" chip.
+  `/worker/next` returns 204 while transcription is online.

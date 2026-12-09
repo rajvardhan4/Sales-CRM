@@ -6,7 +6,7 @@
 import express from 'express';
 import { z } from 'zod';
 import { HttpError } from '../services/leads.js';
-import { verifyWorkerKey, markWorkerSeen, claimNext, audioPath, saveTranscript, failTranscript, createRecordings } from '../services/calls.js';
+import { verifyWorkerKey, markWorkerSeen, claimNext, audioPath, saveTranscript, failTranscript, createRecordings, transcribeBy } from '../services/calls.js';
 import { recordingUpload } from './calls.js';
 import { processRecording, claimLocalAnalysis, saveLocalAnalysis, failLocalAnalysis } from '../services/call-analysis.js';
 
@@ -40,7 +40,8 @@ worker.post('/upload', recordingUpload.single('file'), ah(async (req, res) => {
 }));
 
 worker.post('/next', ah(async (_req, res) => {
-  const job = await claimNext();
+  // When the server transcribes online (Groq), the worker has nothing to do here.
+  const job = (await transcribeBy()) === 'worker' ? await claimNext() : null;
   if (!job) return res.status(204).end();
   res.json({ ...job, audio_url: `/worker/recordings/${job.id}/audio` });
 }));

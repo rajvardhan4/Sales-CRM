@@ -15,7 +15,8 @@ import { query, one, pool } from '../db.js';
 import { config } from '../config.js';
 import { OUTCOMES } from '../constants.js';
 import { logActivity, HttpError } from './leads.js';
-import { VERDICTS, aiEngine } from './calls.js';
+import { VERDICTS, aiEngine, groqKey } from './calls.js';
+import { analyzeOnline, GroqError } from './online-ai.js';
 import { localDate } from './time.js';
 
 const CALL_OUTCOMES = OUTCOMES.map((o) => o.key).filter((k) => !['sent', 'replied'].includes(k));
@@ -37,6 +38,7 @@ const CallAnalysis = z.object({
 
 const LOCAL_MAX_ATTEMPTS = 3;
 const LOCAL_TRANSCRIPT_CHARS = 16_000; // small local models have a short context window
+const ONLINE_TRANSCRIPT_CHARS = 12_000; // keeps one call inside the free plan's tokens-per-minute limit
 
 let client = null;
 const getClient = () => (client ??= new Anthropic({ timeout: 120_000, maxRetries: 2 }));
@@ -95,8 +97,28 @@ function clean(a, by) {
   };
 }
 
-export async function analyzeTranscript({ transcript, lead, history, calledAt, durationSec }) {
+/** Verdict by the free online AI (Groq), from this server. */
+async function analyzeOnlineCall(params) {
+  const key = await groqKey();
+  if (!key) throw new HttpError(503, 'Online AI is off: add the free Groq key in Call Recording Setup, then press Retry.');
+  const job = { system: LOCAL_SYSTEM, prompt: buildPrompt(params, ONLINE_TRANSCRIPT_CHARS), schema: localAnalysisSchema() };
+  for (let i = 0; i < 2; i++) {
+    let out;
+    try {
+      out = await analyzeOnline(key, job);
+    } catch (e) {
+      if (e instanceof GroqError) throw new HttpError(e.status === 429 ? 429 : 502, e.message);
+      throw e;
+    }
+    const parsed = CallAnalysis.safeParse(out.data);
+    if (parsed.success) return clean(parsed.data, `online:${String(out.model).replace(/[^\w.:/-]/g, '').slice(0, 50)}`);
+  }
+  throw new HttpError(502, 'Online AI answer was not in the right format. It will be retried.');
+}
+
+export async function analyzeTranscript({ transcript, lead, history, calledAt, durationSec, engine = 'claude' }) {
   if (!hasConversation(transcript)) return { ...RULE_NO_ANSWER };
+  if (engine === 'online') return analyzeOnlineCall({ transcript, lead, history, calledAt, durationSec });
   if (!config.ai.enabled) throw new HttpError(503, 'AI is off: add ANTHROPIC_API_KEY on the server, then press Retry.');
   const content = buildPrompt({ transcript, lead, history, calledAt, durationSec }, 60_000);
   let res;
@@ -158,7 +180,7 @@ export async function logRecordingOnLead(id) {
     outcome: a.outcome,
     notes: activityNotes(a),
     next_followup_at: noFollowup ? undefined : followupDate(a.followup_in_days),
-    via: String(a.by || '').startsWith('local') ? 'local_ai' : 'claude',
+    via: String(a.by || '').startsWith('local') ? 'local_ai' : String(a.by || '').startsWith('online') ? 'online_ai' : 'claude',
     meta: { recording_id: r.id, verdict: a.verdict, interest: a.interest },
   });
   await query('UPDATE call_recordings SET activity_id = ? WHERE id = ?', [out.activityId, r.id]);
@@ -198,7 +220,8 @@ export async function processRecording(id) {
   if (running.has(id)) return;
   running.add(id);
   try {
-    if ((await aiEngine()) === 'local') {
+    const engine = await aiEngine();
+    if (engine === 'local') {
       const t = await one("SELECT transcript FROM call_recordings WHERE id = ? AND status = 'transcribed'", [id]);
       if (!t || hasConversation(t.transcript)) return;
     }
@@ -208,7 +231,7 @@ export async function processRecording(id) {
     const { lead, history } = await loadContext(r);
     let analysis;
     try {
-      analysis = await analyzeTranscript({ transcript: r.transcript, lead, history, calledAt: r.called_at, durationSec: r.duration_sec });
+      analysis = await analyzeTranscript({ transcript: r.transcript, lead, history, calledAt: r.called_at, durationSec: r.duration_sec, engine });
     } catch (e) {
       const msg = e instanceof HttpError ? e.message : 'AI step failed. Press Retry.';
       if (!(e instanceof HttpError)) console.error('call analysis failed', id, e);
@@ -306,12 +329,13 @@ export async function sweepRecordings() {
     [LOCAL_MAX_ATTEMPTS],
   );
   const engine = await aiEngine();
+  const aiReady = engine === 'claude' ? config.ai.enabled : engine === 'online' ? Boolean(await groqKey()) : false;
   const rows = await query(
     "SELECT id, transcript FROM call_recordings WHERE status = 'transcribed' AND (error IS NULL OR updated_at < UTC_TIMESTAMP() - INTERVAL 30 MINUTE) ORDER BY id LIMIT 20",
   );
   for (const r of rows) {
-    // Calls that need AI wait for the worker's local model, or for the Claude key.
-    if ((engine === 'local' || !config.ai.enabled) && hasConversation(r.transcript)) continue;
+    // Calls that need AI wait for the worker's local model, or for the Claude / Groq key.
+    if (!aiReady && hasConversation(r.transcript)) continue;
     await processRecording(r.id);
   }
 }

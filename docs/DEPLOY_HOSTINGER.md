@@ -76,15 +76,23 @@ server {
 }
 ```
 
-## Call recordings (transcription worker)
-The website stores recordings; speech-to-text runs on **your own always-on PC or a VPS** with `worker/transcribe.py`
-(free Whisper, no API key). Hostinger web hosting cannot run it.
-1. CRM → Settings → **Call Recording Setup**: add the company calling number(s), then **Create Worker Key**.
-2. On the PC/VPS follow `worker/README.md` (install Python, `pip install -r requirements.txt`, paste the key in `worker/.env`).
-3. AI verdict: install Ollama on the same PC and `ollama pull qwen2.5:7b` (free, no API key — see `worker/README.md`),
-   and keep **AI verdict = Local AI** (or Auto) in Call Recording Setup. Or set `ANTHROPIC_API_KEY` on Hostinger and
-   choose Claude (paid, better Hinglish).
-4. Hostinger may cap upload size; recordings are usually 1–10 MB, which is fine.
+## Call recordings (no PC needed)
+Phones sync recordings into a Google Drive folder; the CRM on Hostinger takes them from there every 2 minutes and
+gets the transcript + verdict from the free **Groq** online AI. Nothing runs on any PC.
+1. Add `SETTINGS_SECRET=<32+ random chars>` to the environment (encrypts the keys pasted below; if it is missing the
+   DB password is used — changing either later means pasting the keys again). Keep `RECORDINGS_DIR` as above.
+2. **Google Drive** (one time): console.cloud.google.com → new project → APIs & Services → enable **Google Drive API**
+   → IAM → Service accounts → Create → open it → Keys → Add key → JSON (downloads a file). In Google Drive, create the
+   folder (e.g. **Client Calls**) and **Share** it with the service account's email as **Viewer**.
+   CRM → Settings → **Call Recording Setup** → 1 · Google Drive folder → choose the JSON file, paste the folder link →
+   **Connect Drive**. The CRM can read only that folder (read-only scope).
+3. **Online AI**: console.groq.com → sign in → API Keys → Create → paste it in 2 · Online AI → **Save Key** (or set
+   `GROQ_API_KEY` in the environment). Free plan: 25 MB per file, daily limits; when the limit is hit the CRM waits
+   and continues by itself. Audio and transcripts are sent to Groq.
+4. Add the company calling number(s). Keep *Transcript* and *AI verdict* on **Auto** (= Online AI once the key is set).
+5. Each sales phone: see the steps at the bottom of the setup page (call recording **Always** + Autosync → the folder).
+6. Optional — own PC instead of Groq: set Transcript = Worker PC and follow `worker/README.md` (Whisper + Ollama).
+   Or set `ANTHROPIC_API_KEY` and choose Claude for the verdict (paid).
 
 ## Connect Claude
 1. CRM → Settings → **Claude Connector** → **Create Access Token** (each person creates their own).

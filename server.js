@@ -11,6 +11,7 @@ import { api } from './src/routes/api.js';
 import { handleMcp } from './src/mcp.js';
 import { worker } from './src/routes/worker.js';
 import { sweepRecordings } from './src/services/call-analysis.js';
+import { tickCalls } from './src/services/call-pipeline.js';
 import { cleanupOldAudio } from './src/services/calls.js';
 import { HttpError } from './src/services/leads.js';
 
@@ -112,6 +113,9 @@ async function start() {
   await migrate();
   // Background jobs for call recordings: AI step for transcribed calls, and old-audio cleanup.
   setInterval(() => sweepRecordings().catch((e) => console.error('sweepRecordings', e)), 2 * 60_000).unref();
+  // Google Drive folder → new recordings; online (Groq) transcription. Every 2 min, first run after 20 s.
+  setTimeout(() => tickCalls().catch((e) => console.error('tickCalls', e)), 20_000).unref();
+  setInterval(() => tickCalls().catch((e) => console.error('tickCalls', e)), 2 * 60_000).unref();
   setInterval(() => cleanupOldAudio().catch((e) => console.error('cleanupOldAudio', e)), 60 * 60_000).unref();
   app.listen(config.port, () => {
     console.log(`Sales Pipeline CRM running on port ${config.port} (${config.env}) — ${config.appOrigin}`);

@@ -197,4 +197,19 @@ export const migrations = [
       'ALTER TABLE call_recordings ADD COLUMN ai_attempts TINYINT UNSIGNED NOT NULL DEFAULT 0 AFTER attempts',
     ],
   },
+  {
+    id: 5,
+    name: 'call recordings: files already taken from the Google Drive folder',
+    statements: [
+      `CREATE TABLE IF NOT EXISTS drive_files (
+        file_id VARCHAR(128) NOT NULL PRIMARY KEY,
+        name VARCHAR(255) NOT NULL DEFAULT '',
+        status VARCHAR(12) NOT NULL,
+        recording_id INT UNSIGNED NULL,
+        note VARCHAR(255) NULL,
+        created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        KEY idx_drive_files_created (created_at)
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+    ],
+  },
 ];

@@ -31,9 +31,13 @@ call log karna ya stage badalna lead screen se hi karo. Caller ko sirf apni aur 
 ## Call recording (AI call review)
 Phone (Android) mein **automatic call recording ON** rakho (Phone app → Settings → Call recording → Always).
 Lead screen se **Call** dabao — call company SIM se jayegi aur phone khud record karega.
-- **Automatic (recommended):** phone mein Autosync app recordings ko Google Drive par bhejta hai, aur worker PC
-  unhe khud CRM mein daal deta hai — kuch upload nahi karna. Setup: Settings → Call Recording Setup →
-  "Automatic setup" (ek baar admin karega). Personal calls (jinka number kisi lead par nahi) CRM save hi nahi karta.
+- **Automatic (recommended):** phone mein Autosync app recordings ko company ke Google Drive folder
+  ("Client Calls") mein bhejta hai, aur CRM khud har 2 minute mein wahan se nayi recordings utha leta hai —
+  kuch upload nahi karna, koi PC nahi chahiye. Personal calls (jinka number kisi lead par nahi) CRM save hi nahi karta.
+- **Har sales phone par ek baar (5 min):** (1) Phone app → Settings → Call recording → **Always**.
+  (2) **Autosync for Google Drive** install karo, company Gmail se sign in. (3) Folder pair: phone ka call-recording
+  folder → Drive ka **Client Calls** folder, "Upload only". (4) Settings → Apps → Autosync → Battery → **Unrestricted**.
+  Leads ko phone contacts mein save mat karo (warna file ke naam mein number ki jagah naam aata hai).
 - **Manual:** jab chaho manager/admin **Settings → Call Recordings → Upload** se recordings daal sakta hai
   (ek saath 20 files tak).
 - File ke naam mein customer ka number hota hai, isliye CRM khud sahi lead se jod deta hai.
@@ -41,11 +45,10 @@ Lead screen se **Call** dabao — call company SIM se jayegi aur phone khud reco
 - Kuch minute mein transcript aata hai, phir AI batata hai: **Hot / Follow up / Not interested**, short summary,
   customer ki objections, next step — aur ye sab lead ki **History** mein likh deta hai, follow-up date ke saath.
 - Sirf test karna hai? **Test only** on karke upload karo — lead par kuch nahi likha jayega.
-- Admin: **Settings → Call Recording Setup** mein company ka calling number daalo (abhi apna, baad mein naya SIM —
-  bas number badal do) aur transcription worker ka key banao.
-- **AI verdict kaun deta hai:** same page par **AI verdict → Local AI (free)**. Worker PC par Ollama ka free AI
-  verdict likhta hai — koi API key nahi, koi kharcha nahi. Team ko phone/laptop par kuch install nahi karna, sirf
-  CRM website kholo. Review ke neeche likha hota hai "By local AI" ya "By Claude".
+- Admin (ek baar): **Settings → Call Recording Setup** → (1) **Google Drive folder** connect karo, (2) free
+  **Groq key** daalo (console.groq.com), (3) company ka calling number daalo (abhi apna, baad mein naya SIM —
+  bas number badal do). Bas — transcript aur AI verdict CRM server khud online AI se banata hai.
+- Review ke neeche likha hota hai "By online AI (Groq)", "By local AI" ya "By Claude".
 
 ## Claude se baat karna
 Settings → **Claude Connector** → token banao → jo config dikhega wo Claude Desktop mein paste karo.

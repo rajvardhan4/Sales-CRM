@@ -7,10 +7,14 @@ import { z } from 'zod';
 import { requireRole, audit } from '../security.js';
 import { HttpError } from '../services/leads.js';
 import {
-  AUDIO_TYPES, AI_ENGINES, MAX_AUDIO_BYTES, RECORDINGS_DIR, getCallSettings, saveCallSettings, rotateWorkerKey, createRecordings,
+  AUDIO_TYPES, AI_ENGINES, TRANSCRIBE_BY, MAX_AUDIO_BYTES, RECORDINGS_DIR, saveGroqKey, getCallSettings, saveCallSettings, rotateWorkerKey, createRecordings,
   listRecordings, getRecording, audioPath, assignLead, retryRecording, deleteRecording,
 } from '../services/calls.js';
 import { processRecording, logRecordingOnLead } from '../services/call-analysis.js';
+import { connectDrive, disconnectDrive, tickCalls } from '../services/call-pipeline.js';
+import { checkGroqKey } from '../services/online-ai.js';
+
+const kick = () => tickCalls().catch((e) => console.error('tickCalls', e));
 
 export const calls = express.Router();
 const ah = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
@@ -32,10 +36,54 @@ calls.put('/settings', requireRole('admin'), ah(async (req, res) => {
     keep_audio_days: z.number().int().min(0).max(3650),
     auto_only_leads: z.boolean().optional(),
     ai_engine: z.enum(AI_ENGINES).optional(),
+    transcribe_by: z.enum(TRANSCRIBE_BY).optional(),
+    stt_language: z.enum(['', 'hi', 'en']).optional(),
   }), req.body);
   const out = await saveCallSettings(body);
-  await audit(req, 'calls_settings', 'settings', 'calls', { numbers: out.numbers.length, keep_audio_days: out.keep_audio_days, ai_engine: out.ai_engine });
+  await audit(req, 'calls_settings', 'settings', 'calls', {
+    numbers: out.numbers.length, keep_audio_days: out.keep_audio_days, ai_engine: out.ai_engine, transcribe_by: out.transcribe_by,
+  });
+  kick();
   res.json(out);
+}));
+
+// Free online AI (Groq) key — checked with Groq, stored encrypted, never sent back.
+calls.put('/online-key', requireRole('admin'), ah(async (req, res) => {
+  const { key } = parse(z.object({ key: z.string().trim().regex(/^[A-Za-z0-9_-]{20,200}$/, 'That does not look like an API key.') }), req.body);
+  await checkGroqKey(key);
+  await saveGroqKey(key);
+  await audit(req, 'online_ai_key_saved', 'settings', 'groq_key');
+  kick();
+  res.json(await getCallSettings());
+}));
+
+calls.delete('/online-key', requireRole('admin'), ah(async (req, res) => {
+  await saveGroqKey(null);
+  await audit(req, 'online_ai_key_removed', 'settings', 'groq_key');
+  res.json(await getCallSettings());
+}));
+
+// Google Drive folder the phones sync recordings into (service account, read-only).
+calls.put('/drive', requireRole('admin'), ah(async (req, res) => {
+  const body = parse(z.object({
+    service_account: z.string().trim().max(20_000).optional(),
+    folder: z.string().trim().min(10).max(500),
+  }), req.body);
+  const out = await connectDrive({ serviceAccount: body.service_account || undefined, folder: body.folder });
+  await audit(req, 'drive_connected', 'settings', 'drive', { folder: out.folder_name, sa: out.sa_email });
+  kick();
+  res.json(await getCallSettings());
+}));
+
+calls.delete('/drive', requireRole('admin'), ah(async (req, res) => {
+  await disconnectDrive();
+  await audit(req, 'drive_disconnected', 'settings', 'drive');
+  res.json(await getCallSettings());
+}));
+
+calls.post('/check-now', ah(async (_req, res) => {
+  await tickCalls();
+  res.json(await getCallSettings());
 }));
 
 calls.post('/worker-key', requireRole('admin'), ah(async (req, res) => {
@@ -73,6 +121,7 @@ calls.post('/recordings', recordingUpload.array('files', 20), ah(async (req, res
   await audit(req, 'recordings_upload', 'call_recording', null, {
     created: results.filter((r) => r.status === 'created').length, test: body.test === '1',
   });
+  kick();
   res.json({ results });
 }));
 
@@ -112,6 +161,7 @@ calls.post('/recordings/:id/retry', ah(async (req, res) => {
   const rid = id(req);
   const status = await retryRecording(rid);
   if (status === 'transcribed') await processRecording(rid);
+  else kick();
   res.json(await getRecording(rid));
 }));
 

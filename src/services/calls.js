@@ -9,6 +9,7 @@ import { config } from '../config.js';
 import { normalizePhone } from './importer.js';
 import { HttpError } from './leads.js';
 import { sha256, randomToken } from '../security.js';
+import { encryptSecret, decryptSecret } from './secrets.js';
 
 export const AUDIO_TYPES = {
   '.mp3': 'audio/mpeg', '.m4a': 'audio/mp4', '.mp4': 'audio/mp4', '.aac': 'audio/aac', '.wav': 'audio/wav',
@@ -25,26 +26,50 @@ const MAX_ATTEMPTS = 3;
 
 // ---------------- settings (admin) ----------------
 // auto_only_leads: auto-fetched recordings whose number is not on any lead (personal calls) are dropped, not stored.
-// ai_engine: who writes the verdict. local = Ollama on the worker PC (free, no API key); claude = Claude API
-// (needs ANTHROPIC_API_KEY); auto = Claude when the key is set, otherwise local.
-export const AI_ENGINES = ['auto', 'local', 'claude'];
-const DEFAULT_SETTINGS = { numbers: [], keep_audio_days: 30, auto_only_leads: true, ai_engine: 'auto' };
+// transcribe_by: who turns speech into text. online = Groq Whisper from this server (free key, no PC);
+//   worker = worker/transcribe.py on a PC/VPS; auto = online when a Groq key is set, else worker.
+// ai_engine: who writes the verdict. online = Groq from this server; local = Ollama on the worker PC;
+//   claude = Claude API (ANTHROPIC_API_KEY); auto = Claude if its key is set, else online if a Groq key is set, else local.
+export const AI_ENGINES = ['auto', 'online', 'local', 'claude'];
+export const TRANSCRIBE_BY = ['auto', 'online', 'worker'];
+const DEFAULT_SETTINGS = { numbers: [], keep_audio_days: 30, auto_only_leads: true, ai_engine: 'auto', transcribe_by: 'auto', stt_language: '' };
 
-async function getSetting(k, fallback = null) {
+export async function getSetting(k, fallback = null) {
   const row = await one('SELECT v FROM app_settings WHERE k = ?', [k]);
   if (!row || row.v == null) return fallback;
   return typeof row.v === 'string' ? JSON.parse(row.v) : row.v;
 }
-async function setSetting(k, v) {
+export async function setSetting(k, v) {
   await query('INSERT INTO app_settings (k, v) VALUES (?, ?) ON DUPLICATE KEY UPDATE v = VALUES(v)', [k, JSON.stringify(v)]);
 }
 
-/** The engine that writes verdicts right now: 'local' or 'claude'. */
+// ---------------- online AI key (Groq) ----------------
+/** The Groq key: GROQ_API_KEY env wins, else the one an admin saved (encrypted). */
+export async function groqKey() {
+  if (process.env.GROQ_API_KEY) return process.env.GROQ_API_KEY;
+  return decryptSecret(await getSetting('groq_key', null));
+}
+
+export async function saveGroqKey(key) {
+  if (!key) return query("DELETE FROM app_settings WHERE k = 'groq_key'");
+  await setSetting('groq_key', { ...encryptSecret(key), hint: key.slice(-4), saved_at: new Date().toISOString() });
+}
+
+/** The engine that writes verdicts right now: 'online', 'local' or 'claude'. */
 export async function aiEngine() {
   const s = await getSetting('calls', {});
   const e = AI_ENGINES.includes(s?.ai_engine) ? s.ai_engine : 'auto';
-  if (e === 'auto') return config.ai.enabled ? 'claude' : 'local';
-  return e;
+  if (e !== 'auto') return e;
+  if (config.ai.enabled) return 'claude';
+  return (await groqKey()) ? 'online' : 'local';
+}
+
+/** Who transcribes right now: 'online' (this server, Groq) or 'worker' (PC/VPS). */
+export async function transcribeBy() {
+  const s = await getSetting('calls', {});
+  const t = TRANSCRIBE_BY.includes(s?.transcribe_by) ? s.transcribe_by : 'auto';
+  if (t !== 'auto') return t;
+  return (await groqKey()) ? 'online' : 'worker';
 }
 
 export async function getCallSettings() {
@@ -62,7 +87,35 @@ export async function getCallSettings() {
     ai_enabled: config.ai.enabled,
     ai_engine: AI_ENGINES.includes(s.ai_engine) ? s.ai_engine : 'auto',
     ai_engine_active: await aiEngine(),
+    transcribe_by: TRANSCRIBE_BY.includes(s.transcribe_by) ? s.transcribe_by : 'auto',
+    transcribe_active: await transcribeBy(),
+    stt_language: s.stt_language || '',
+    online: await onlineStatus(),
+    drive: await driveStatus(),
     queue: Object.fromEntries(counts.map((c) => [c.status, Number(c.n)])),
+  };
+}
+
+async function onlineStatus() {
+  const saved = await getSetting('groq_key', null);
+  const fromEnv = Boolean(process.env.GROQ_API_KEY);
+  const usable = fromEnv || Boolean(decryptSecret(saved));
+  return {
+    key_set: usable,
+    from_env: fromEnv,
+    hint: fromEnv ? null : saved?.hint || null,
+    unreadable: Boolean(saved && !fromEnv && !usable),
+    status: await getSetting('online_status', null),
+  };
+}
+
+async function driveStatus() {
+  const d = await getSetting('drive', null);
+  if (!d?.folder_id) return { connected: false, sa_email: d?.sa_email || null };
+  const n = await one("SELECT COUNT(*) AS n FROM drive_files WHERE status = 'fetched'");
+  return {
+    connected: true, folder_id: d.folder_id, folder_name: d.folder_name, sa_email: d.sa_email, since: d.since,
+    last_check: d.last_check || null, last_error: d.last_error || null, fetched: Number(n?.n || 0),
   };
 }
 
@@ -78,6 +131,8 @@ export async function saveCallSettings(input) {
     ...cur, numbers, keep_audio_days: input.keep_audio_days,
     auto_only_leads: input.auto_only_leads ?? cur.auto_only_leads,
     ai_engine: input.ai_engine ?? cur.ai_engine,
+    transcribe_by: input.transcribe_by ?? cur.transcribe_by,
+    stt_language: input.stt_language ?? cur.stt_language,
   });
   // Engine changed → calls waiting with the old engine's error (e.g. "AI is off") are picked up at once.
   if (input.ai_engine && input.ai_engine !== (cur.ai_engine || 'auto')) {
@@ -207,7 +262,8 @@ export async function createRecordings(user, files, opts = {}) {
       const modified = Number(opts.modified?.[i]);
       const calledAt = parsed.calledAt || (Number.isFinite(modified) && modified > 0 ? new Date(modified) : null);
       const { lead, count } = await findLeadByPhone(normalized);
-      if (!lead && opts.source === 'auto' && settings.auto_only_leads !== false) {
+      const automatic = opts.source === 'auto' || opts.source === 'drive';
+      if (!lead && automatic && settings.auto_only_leads !== false) {
         fs.rmSync(f.path, { force: true });
         out.push({ file: name, status: 'skipped', reason: normalized ? 'number is not on any lead' : 'no number in the file name' });
         continue;
@@ -217,7 +273,7 @@ export async function createRecordings(user, files, opts = {}) {
         `INSERT INTO call_recordings (lead_id, uploaded_by, source, company_number, phone, phone_normalized, match_status, called_at,
           file_name, content_hash, storage_key, mime, size_bytes, is_test)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        [lead?.id ?? null, user?.id ?? null, opts.source === 'auto' ? 'auto' : 'upload', company, phone, normalized, lead ? (count > 1 ? 'multiple' : 'matched') : 'unmatched',
+        [lead?.id ?? null, user?.id ?? null, automatic ? opts.source : 'upload', company, phone, normalized, lead ? (count > 1 ? 'multiple' : 'matched') : 'unmatched',
           calledAt, name, hash, path.basename(f.path), AUDIO_TYPES[ext] || 'application/octet-stream', f.size, opts.test ? 1 : 0],
       );
       out.push({ file: name, status: 'created', id: r.insertId, phone: normalized, lead: lead ? { id: lead.id, name: lead.full_name } : null });
