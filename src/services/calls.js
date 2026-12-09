@@ -24,7 +24,8 @@ const STALE_CLAIM_MIN = 30;
 const MAX_ATTEMPTS = 3;
 
 // ---------------- settings (admin) ----------------
-const DEFAULT_SETTINGS = { numbers: [], keep_audio_days: 30 };
+// auto_only_leads: auto-fetched recordings whose number is not on any lead (personal calls) are dropped, not stored.
+const DEFAULT_SETTINGS = { numbers: [], keep_audio_days: 30, auto_only_leads: true };
 
 async function getSetting(k, fallback = null) {
   const row = await one('SELECT v FROM app_settings WHERE k = ?', [k]);
@@ -43,6 +44,7 @@ export async function getCallSettings() {
   return {
     numbers: s.numbers,
     keep_audio_days: s.keep_audio_days,
+    auto_only_leads: s.auto_only_leads !== false,
     worker_key: key ? { prefix: key.prefix, created_at: key.created_at } : null,
     worker_last_seen: seen?.at || null,
     worker_info: seen?.info || null,
@@ -59,7 +61,10 @@ export async function saveCallSettings(input) {
     if (!numbers.some((x) => x.number === normalized)) numbers.push({ number: normalized, label: n.label || '' });
   }
   const cur = { ...DEFAULT_SETTINGS, ...(await getSetting('calls', {})) };
-  await setSetting('calls', { ...cur, numbers, keep_audio_days: input.keep_audio_days });
+  await setSetting('calls', {
+    ...cur, numbers, keep_audio_days: input.keep_audio_days,
+    auto_only_leads: input.auto_only_leads ?? cur.auto_only_leads,
+  });
   return getCallSettings();
 }
 
@@ -158,8 +163,9 @@ function hashFile(file) {
 const safeName = (n) => String(n || 'recording').replace(/[\u0000-\u001f<>"\\|?*]/g, '').slice(0, 200) || 'recording';
 
 /**
- * files: multer disk files. opts: { phone?, test?, company_number?, modified?: number[] (ms, same order) }
- * Returns one result per file: created / duplicate / error.
+ * files: multer disk files. opts: { phone?, test?, company_number?, modified?: number[] (ms, same order), source?: 'upload'|'auto' }
+ * user may be null (auto-fetch by the worker). Returns one result per file: created / duplicate / skipped / error.
+ * Auto-fetched files with no matching lead are deleted at once when auto_only_leads is on (personal calls).
  */
 export async function createRecordings(user, files, opts = {}) {
   const settings = { ...DEFAULT_SETTINGS, ...(await getSetting('calls', {})) };
@@ -183,12 +189,17 @@ export async function createRecordings(user, files, opts = {}) {
       const modified = Number(opts.modified?.[i]);
       const calledAt = parsed.calledAt || (Number.isFinite(modified) && modified > 0 ? new Date(modified) : null);
       const { lead, count } = await findLeadByPhone(normalized);
+      if (!lead && opts.source === 'auto' && settings.auto_only_leads !== false) {
+        fs.rmSync(f.path, { force: true });
+        out.push({ file: name, status: 'skipped', reason: normalized ? 'number is not on any lead' : 'no number in the file name' });
+        continue;
+      }
       const ext = path.extname(f.path).toLowerCase();
       const r = await query(
-        `INSERT INTO call_recordings (lead_id, uploaded_by, company_number, phone, phone_normalized, match_status, called_at,
+        `INSERT INTO call_recordings (lead_id, uploaded_by, source, company_number, phone, phone_normalized, match_status, called_at,
           file_name, content_hash, storage_key, mime, size_bytes, is_test)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        [lead?.id ?? null, user.id, company, phone, normalized, lead ? (count > 1 ? 'multiple' : 'matched') : 'unmatched',
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [lead?.id ?? null, user?.id ?? null, opts.source === 'auto' ? 'auto' : 'upload', company, phone, normalized, lead ? (count > 1 ? 'multiple' : 'matched') : 'unmatched',
           calledAt, name, hash, path.basename(f.path), AUDIO_TYPES[ext] || 'application/octet-stream', f.size, opts.test ? 1 : 0],
       );
       out.push({ file: name, status: 'created', id: r.insertId, phone: normalized, lead: lead ? { id: lead.id, name: lead.full_name } : null });
@@ -202,7 +213,7 @@ export async function createRecordings(user, files, opts = {}) {
 }
 
 // ---------------- read ----------------
-const LIST_COLS = `r.id, r.lead_id, r.phone, r.phone_normalized, r.match_status, r.called_at, r.duration_sec, r.file_name,
+const LIST_COLS = `r.id, r.lead_id, r.source, r.phone, r.phone_normalized, r.match_status, r.called_at, r.duration_sec, r.file_name,
   r.status, r.verdict, r.is_test, r.error, r.created_at, r.processed_at, r.audio_deleted_at,
   JSON_UNQUOTE(JSON_EXTRACT(r.analysis, '$.summary')) AS summary, l.full_name AS lead_name, u.name AS uploaded_by_name`;
 

@@ -30,6 +30,7 @@ calls.put('/settings', requireRole('admin'), ah(async (req, res) => {
   const body = parse(z.object({
     numbers: z.array(z.object({ number: z.string().trim().min(6).max(30), label: z.string().trim().max(40).optional() })).max(5),
     keep_audio_days: z.number().int().min(0).max(3650),
+    auto_only_leads: z.boolean().optional(),
   }), req.body);
   const out = await saveCallSettings(body);
   await audit(req, 'calls_settings', 'settings', 'calls', { numbers: out.numbers.length, keep_audio_days: out.keep_audio_days });
@@ -43,16 +44,17 @@ calls.post('/worker-key', requireRole('admin'), ah(async (req, res) => {
 }));
 
 // ---------- upload ----------
-const upload = multer({
+export const recordingUpload = multer({
   storage: multer.diskStorage({
     destination: RECORDINGS_DIR,
     filename: (_req, file, cb) => cb(null, `${crypto.randomUUID()}${path.extname(file.originalname).toLowerCase()}`),
   }),
   limits: { fileSize: MAX_AUDIO_BYTES, files: 20, fields: 30 },
+  defParamCharset: 'utf8', // keep Hindi / emoji contact names in file names readable
   fileFilter: (_req, file, cb) => cb(null, Boolean(AUDIO_TYPES[path.extname(file.originalname).toLowerCase()])),
 });
 
-calls.post('/recordings', upload.array('files', 20), ah(async (req, res) => {
+calls.post('/recordings', recordingUpload.array('files', 20), ah(async (req, res) => {
   const files = req.files || [];
   if (!files.length) throw new HttpError(400, `Choose audio files (${Object.keys(AUDIO_TYPES).join(', ')}), max 60 MB each.`);
   const body = parse(z.object({

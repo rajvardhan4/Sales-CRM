@@ -14,6 +14,36 @@ Hostinger web hosting cannot run Whisper. Run the worker on any **always-on** ma
 an office PC or laptop that stays on, or a small VPS (4 GB RAM is enough for `small`).
 It only makes outgoing HTTPS calls to the CRM, so no ports, router changes or public IP are needed.
 
+## Auto-fetch: recordings reach the CRM by themselves
+
+No manual upload: the phone syncs its call-recording folder to Google Drive, Google Drive for desktop brings it to
+the worker PC, and the worker sends every new recording to the CRM.
+
+```
+Phone call ─▶ phone records it ─▶ Autosync/FolderSync ─▶ Google Drive ─▶ Drive for desktop (worker PC)
+           ─▶ transcribe.py (WATCH_DIR) ─▶ CRM: match lead ─▶ Whisper text ─▶ Claude verdict ─▶ lead history
+```
+
+1. **Phone** (Samsung / Xiaomi / Redmi / Realme / Oppo / OnePlus): Phone app → Settings → **Call recording → Always**.
+   Phones with the Google Phone app (Pixel, Motorola, Nokia) keep recordings inside the app — they cannot be synced.
+2. **Phone:** install **Autosync for Google Drive** (or FolderSync). New pair: local folder = the call recordings folder
+   (Samsung: `Recordings/Call`, Xiaomi: `MIUI/sound_recorder/call_rec`, others: search for "call" in Files),
+   remote = a Drive folder such as `CallRecordings`, mode **upload only**, sync instantly, allow mobile data,
+   turn off battery optimisation for the app.
+3. **Worker PC:** install **Google Drive for desktop**, sign in with the same Google account, choose **Mirror files**.
+4. In `worker/.env` set `WATCH_DIR` to that folder, e.g. `WATCH_DIR=G:\My Drive\CallRecordings`, then run the worker.
+
+Details:
+- Only recordings changed **after the worker's first run** are sent (old personal history is never uploaded).
+  Set `WATCH_SINCE=YYYY-MM-DD` to send older ones too.
+- With **Only lead calls** on (CRM → Settings → Call Recording Setup, default on), a recording whose number is not on
+  any lead (family, friends, personal calls) is **deleted by the CRM at once and never stored**.
+- Do not save leads as phone contacts: many phones then write the contact *name* instead of the number in the file
+  name, and the CRM cannot match it.
+- A file must be unchanged for 30 seconds before it is sent (so half-synced files are skipped). Sent files are
+  remembered in `worker/.watch-state.json`; deleting that file makes the worker check everything again (the CRM
+  ignores duplicates).
+
 ## Setup (Windows)
 
 1. Install Python 3.10+ from python.org (tick "Add Python to PATH").

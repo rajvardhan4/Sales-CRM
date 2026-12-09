@@ -46,6 +46,7 @@ function recordingRow(r) {
       h('div', { class: 'hstack mt8 wrap' },
         verdictChip(r.verdict),
         r.is_test ? h('span', { class: 'chip v-gray' }, 'Test') : null,
+        r.source === 'auto' ? h('span', { class: 'chip v-gray' }, 'Auto') : null,
         !r.lead_id && !r.is_test ? h('span', { class: 'chip overdue' }, 'No lead matched') : null,
         r.status === 'failed' ? h('span', { class: 'chip overdue' }, 'Failed') : null,
         h('span', { class: 'caption secondary' }, `${fmtDateTime(when)}${r.duration_sec ? ` · ${Math.round(r.duration_sec / 60) || '<1'} min` : ''}`))),
@@ -281,12 +282,13 @@ export async function callSettingsView() {
   if (!s.numbers.length) addRow();
   const keep = h('select', {}, [[7, '7 days'], [30, '30 days'], [90, '90 days'], [365, '1 year'], [0, 'Forever']].map(([v, l]) => h('option', { value: v }, l)));
   keep.value = String(s.keep_audio_days);
+  const onlyLeads = h('input', { type: 'checkbox', checked: s.auto_only_leads });
   const save = h('button', { class: 'btn mt16', type: 'button' }, 'Save');
   save.addEventListener('click', async () => {
     const numbers = rows.map((x) => ({ number: x.num.value.trim(), label: x.label.value.trim() })).filter((x) => x.number);
     save.disabled = true;
     try {
-      await api('/calls/settings', { method: 'PUT', body: { numbers, keep_audio_days: Number(keep.value) } });
+      await api('/calls/settings', { method: 'PUT', body: { numbers, keep_audio_days: Number(keep.value), auto_only_leads: onlyLeads.checked } });
       toast('Saved');
       rerender();
     } catch (e) { toast(e.message, 'error'); } finally { save.disabled = false; }
@@ -297,6 +299,9 @@ export async function callSettingsView() {
     { footer: 'The SIM number(s) your team calls from. Today your own number, later the new company SIM — just change it here. Used so the CRM never mistakes your own number for the customer’s.' }),
     section('Keep audio files', list(h('div', { class: 'field-row' }, h('label', {}, 'Delete after'), keep)),
       { footer: 'Old audio is deleted to save space and protect privacy. Transcripts and AI notes stay.' }),
+    section('Auto-fetch', list(h('div', { class: 'field-row' }, h('label', {}, 'Only lead calls'), h('div', { class: 'grow' }),
+      h('label', { class: 'switch' }, onlyLeads, h('span')))),
+    { footer: 'On: recordings fetched automatically whose number is not on any lead (personal calls) are thrown away at once and never stored. Manual uploads are always kept.' }),
     save,
   );
 
@@ -330,11 +335,13 @@ export async function callSettingsView() {
         h('div', { class: 'row-sub' }, s.ai_enabled ? 'On (Claude)' : 'Off — add ANTHROPIC_API_KEY on the server. Transcripts still work.')))),
     { footer: 'Speech-to-text runs on your own computer with Whisper (free, no API key). Run worker/transcribe.py on an always-on PC or VPS — see worker/README.md.' }),
     keyBtn, keyBox,
-    section('How it works', h('div', { class: 'card subhead' }, h('ol', { class: 'rec-list' },
-      h('li', {}, 'Android phone: turn on automatic call recording (Phone app → Settings → Call recording → Always).'),
-      h('li', {}, 'Call leads from the CRM (Call button) using the company SIM.'),
-      h('li', {}, 'Upload the recordings here (Call Recordings → Upload). The customer number in the file name links each one to its lead.'),
-      h('li', {}, 'The worker turns speech into text; the AI writes the summary, the verdict (Hot / Follow up / Not interested) and the next follow-up on the lead.')))),
+    section('Automatic setup (no manual upload)', h('div', { class: 'card subhead' }, h('ol', { class: 'rec-list' },
+      h('li', {}, 'Phone: turn on automatic call recording (Phone app → Settings → Call recording → Always). Samsung, Xiaomi/Redmi, Realme, Oppo, OnePlus work; phones with the Google Phone app (Pixel, Motorola, Nokia) keep recordings locked inside the app.'),
+      h('li', {}, 'Phone: install "Autosync for Google Drive" (or FolderSync) and sync the call recordings folder to a Google Drive folder, e.g. CallRecordings — upload only, instant sync, Wi-Fi + mobile data.'),
+      h('li', {}, 'Worker PC: install Google Drive for desktop (Mirror files) so that folder is on the PC.'),
+      h('li', {}, 'Worker PC: in worker/.env set WATCH_DIR to that folder (e.g. G:\\My Drive\\CallRecordings) and run the worker.'),
+      h('li', {}, 'Now just call leads from the CRM. Each recording reaches the lead with transcript, verdict and follow-up in a few minutes.'))),
+    { footer: 'Do not save leads as phone contacts: many phones then put the contact name instead of the number in the file name, and the CRM cannot match it. Manual upload (Call Recordings → Upload) still works any time.' }),
     h('a', { class: 'btn gray mt16', href: '#/calls' }, 'Open Call Recordings'),
   );
   return f.el;

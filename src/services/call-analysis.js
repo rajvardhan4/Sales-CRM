@@ -113,8 +113,11 @@ function activityNotes(a) {
   ].filter(Boolean).join('\n');
 }
 
-async function actingUser(userId) {
-  const u = userId ? await one('SELECT id, name, email, role FROM users WHERE id = ?', [userId]) : null;
+/** Who the call is logged as: the uploader; for auto-fetched calls the lead's owner; else the first admin. */
+async function actingUser(userId, leadId) {
+  const cols = 'u.id, u.name, u.email, u.role';
+  const u = userId ? await one(`SELECT ${cols} FROM users u WHERE u.id = ?`, [userId])
+    : await one(`SELECT ${cols} FROM leads l JOIN users u ON u.id = l.owner_id WHERE l.id = ? AND u.is_active = 1`, [leadId]);
   return u || one("SELECT id, name, email, role FROM users WHERE role = 'admin' AND is_active = 1 ORDER BY id LIMIT 1");
 }
 
@@ -123,7 +126,7 @@ export async function logRecordingOnLead(id) {
   const r = await one('SELECT id, lead_id, uploaded_by, analysis, activity_id, is_test FROM call_recordings WHERE id = ?', [id]);
   if (!r || !r.lead_id || r.activity_id || r.is_test || !r.analysis) return null;
   const a = typeof r.analysis === 'string' ? JSON.parse(r.analysis) : r.analysis;
-  const user = await actingUser(r.uploaded_by);
+  const user = await actingUser(r.uploaded_by, r.lead_id);
   const noFollowup = ['not_interested', 'wrong_number'].includes(a.verdict);
   const out = await logActivity(user, r.lead_id, {
     type: 'call',

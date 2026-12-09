@@ -31,8 +31,11 @@ call log karna ya stage badalna lead screen se hi karo. Caller ko sirf apni aur 
 ## Call recording (AI call review)
 Phone (Android) mein **automatic call recording ON** rakho (Phone app → Settings → Call recording → Always).
 Lead screen se **Call** dabao — call company SIM se jayegi aur phone khud record karega.
-- Din mein ek baar (ya jab chaho) manager/admin **Settings → Call Recordings → Upload** se recordings daale
-  (phone ke *Recordings / Call recordings* folder se, ek saath 20 files tak).
+- **Automatic (recommended):** phone mein Autosync app recordings ko Google Drive par bhejta hai, aur worker PC
+  unhe khud CRM mein daal deta hai — kuch upload nahi karna. Setup: Settings → Call Recording Setup →
+  "Automatic setup" (ek baar admin karega). Personal calls (jinka number kisi lead par nahi) CRM save hi nahi karta.
+- **Manual:** jab chaho manager/admin **Settings → Call Recordings → Upload** se recordings daal sakta hai
+  (ek saath 20 files tak).
 - File ke naam mein customer ka number hota hai, isliye CRM khud sahi lead se jod deta hai.
   Agar number nahi mila toh recording kholo → **Link to a lead…**
 - Kuch minute mein transcript aata hai, phir AI batata hai: **Hot / Follow up / Not interested**, short summary,

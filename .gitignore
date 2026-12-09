@@ -12,3 +12,8 @@ npm-debug.log*
 
 # deploy bundles and env files made for hosting (contain secrets)
 deploy/
+
+# transcription worker local state
+worker/.watch-state.json
+worker/.venv/
+__pycache__/

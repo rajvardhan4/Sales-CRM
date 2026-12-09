@@ -183,4 +183,11 @@ export const migrations = [
       ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
     ],
   },
+  {
+    id: 3,
+    name: 'call recordings: source (manual upload / auto-fetch)',
+    statements: [
+      "ALTER TABLE call_recordings ADD COLUMN source VARCHAR(10) NOT NULL DEFAULT 'upload' AFTER uploaded_by",
+    ],
+  },
 ];

@@ -4,7 +4,8 @@
 import express from 'express';
 import { z } from 'zod';
 import { HttpError } from '../services/leads.js';
-import { verifyWorkerKey, markWorkerSeen, claimNext, audioPath, saveTranscript, failTranscript } from '../services/calls.js';
+import { verifyWorkerKey, markWorkerSeen, claimNext, audioPath, saveTranscript, failTranscript, createRecordings } from '../services/calls.js';
+import { recordingUpload } from './calls.js';
 import { processRecording } from '../services/call-analysis.js';
 
 export const worker = express.Router();
@@ -23,6 +24,17 @@ worker.use(ah(async (req, res, next) => {
   res.setHeader('Cache-Control', 'no-store');
   await markWorkerSeen(req.get('x-worker-info'));
   next();
+}));
+
+// Auto-fetch: the worker watches a synced folder (phone → Google Drive → PC) and sends new recordings here.
+worker.post('/upload', recordingUpload.single('file'), ah(async (req, res) => {
+  if (!req.file) throw new HttpError(400, 'Send one audio file in the "file" field.');
+  const r = z.object({ modified: z.coerce.number().int().min(0).optional() }).safeParse(req.body || {});
+  const [result] = await createRecordings(null, [req.file], {
+    source: 'auto',
+    modified: r.success && r.data.modified ? [r.data.modified] : [],
+  });
+  res.json(result);
 }));
 
 worker.post('/next', ah(async (_req, res) => {

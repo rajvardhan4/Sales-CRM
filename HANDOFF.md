@@ -156,6 +156,12 @@ same number. Transcription must be **self-hosted** (no paid speech-to-text API).
    Then `logActivity(type 'call', via 'claude', meta {recording_id…})` → stage moves + follow-up set as usual.
 5. Without `ANTHROPIC_API_KEY` transcripts still work; the AI step waits (Retry after adding the key, or the 2-min sweep).
 6. Audio is deleted after `keep_audio_days` (default 30; hourly job); transcript + analysis stay.
+7. **Auto-fetch** (owner wants no manual upload): phone → Autosync/FolderSync → Google Drive → Drive for desktop on the
+   worker PC → worker `WATCH_DIR` scan → `POST /worker/upload` (worker key, `source='auto'`, `uploaded_by` NULL).
+   Setting `auto_only_leads` (default on): auto files with no matching lead are deleted at once (personal calls on the
+   owner's own number). Worker only sends files modified after its first run (`WATCH_SINCE` overrides), waits 30 s
+   for syncing to settle, remembers sent files in `worker/.watch-state.json`. Auto calls are logged as the lead's
+   owner (else first admin).
 Statuses: `pending → transcribing → transcribed → analyzing → done` (or `failed`).
 
 ---
@@ -205,7 +211,7 @@ Deployment: **see `docs/DEPLOY_HOSTINGER.md`.**
   + 256-bit random, only SHA-256 stored (constant-time compare), shown once, rotating replaces it; the worker can only
   claim jobs, fetch the audio of a job it claimed and post transcripts (no lead/user access); own rate limit 120/min.
   Transcripts go to Claude with no tools and a fixed JSON output shape (prompt-injection on a call cannot act).
-  Audio auto-deleted after the retention period. Settings + key changes + uploads + deletes are audited.
+  Audio auto-deleted after the retention period. Auto-fetched personal calls (no lead) are never stored. Settings + key changes + uploads + deletes are audited.
 - First admin: CLI `npm run create-admin`, or browser setup that works **only** while no users exist **and** `SETUP_TOKEN` (16+ chars) is set.
 
 ---
@@ -238,6 +244,9 @@ Done:
       no CSRF 403, bad/missing worker key 401, worker cannot fetch audio it did not claim (404), bad number 400.
       Unit tests 11/11, smoke test 43/43. UI checked at 375px (setup, list, detail with audio, link-to-lead, lead page).
       **The Claude verdict call itself is untested against the real API** (no key locally).
+- [x] **Auto-fetch** (2026-12-09): worker watch-folder mode tested with a fake synced folder: lead call uploaded,
+      transcribed and logged; personal-number call skipped and not stored; `.txt` ignored; a just-written file held
+      back until settled; nothing re-sent on the next run; bad worker key 401; setting round-trips.
 
 Next (in priority order):
 1. Deploy to Hostinger (follow `docs/DEPLOY_HOSTINGER.md`), create admin, import the 3 tabs, add telecallers.
@@ -250,8 +259,8 @@ Next (in priority order):
    create the worker key, run `worker/transcribe.py` on an always-on PC/VPS (`small` model to start, `medium` if
    Hindi quality is weak). Test with 2–3 real calls; check the file-name format of the team's phone brand matches
    `parseRecordingName` (add a pattern + unit test if not).
-8. **Recordings without manual upload:** a small Android helper (or an auto-sync app pointed at an upload endpoint)
-   that sends new recordings automatically. iPhone cannot record calls through apps.
+8. **Own Android helper app** (optional, later): would replace Autosync + Google Drive with a direct upload to
+   `/worker/upload`-style endpoint per phone. iPhone cannot record calls through apps.
 9. **WhatsApp** on the same company number (owner's plan): WhatsApp Business API / Cloud API → messages logged as activities.
 
 Known limitations:
@@ -326,3 +335,7 @@ My task for you now: <DESCRIBE THE TASK HERE>
   `logActivity` now stores `meta` and returns `activityId`. Python worker `worker/transcribe.py` (faster-whisper;
   pins `av<16`; CPU default with GPU→CPU fallback). UI: Settings → Call Recordings / Call Recording Setup, recording
   detail, recordings on the lead page. New env `RECORDINGS_DIR`. Docs: worker/README.md, deploy guide, user guide.
+- **2026-12-09** — **Auto-fetch for call recordings** (owner: "upload nahi, khud fetch kare"). `POST /worker/upload`
+  (worker key), migration 3 (`call_recordings.source`), setting `auto_only_leads` (drop personal calls), worker
+  `WATCH_DIR` / `WATCH_SINCE` folder-watch mode, "Auto" chip, setup steps + toggle on Call Recording Setup, UTF-8
+  upload file names. Auto calls are logged as the lead's owner.
