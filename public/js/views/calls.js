@@ -97,7 +97,7 @@ export async function recordingsView(q = {}) {
             : x.status === 'error' ? x.error
               : x.lead ? `Matched: ${x.lead.name}` : x.phone ? `${x.phone} · no lead with this number` : 'No number found — open it to pick the lead')),
         x.id ? chevron() : null))),
-      { footer: skipped > 0 ? `${skipped} file(s) skipped: not an audio file.` : 'Transcription starts when the worker picks them up.' }));
+      { footer: skipped > 0 ? `${skipped} file(s) skipped: not an audio file.` : 'Transcript and AI review follow in a few minutes.' }));
       toast(`${created.length} recording(s) added`);
       fileInput.value = '';
       fileLabel.textContent = 'Choose…';
@@ -264,22 +264,120 @@ export async function leadRecordingsSection(leadId) {
 }
 
 // ---------------- admin setup ----------------
+const ENGINE_NAME = { online: 'Online AI (Groq)', worker: 'Worker PC', local: 'Worker PC (Ollama)', claude: 'Claude' };
+
+const statusRow = (title, sub, ok) => h('div', { class: 'row' },
+  h('div', { class: 'row-body' }, h('div', { class: 'row-title' }, title), h('div', { class: 'row-sub' }, sub)),
+  h('span', { class: `chip ${ok ? 'st-won' : 'overdue'}` }, ok ? 'Done' : 'To do'));
+
+/** Runs fn with the button disabled; shows errors as a toast. */
+const busy = (btn, fn) => async () => {
+  btn.disabled = true;
+  try { await fn(); } catch (e) { toast(e.message, 'error'); } finally { btn.disabled = false; }
+};
+
 export async function callSettingsView() {
-  const f = frame({ title: 'Call Recording', back: { href: '#/settings', label: 'Settings' } });
+  const f = frame({ title: 'Call Recording Setup', back: { href: '#/settings', label: 'Settings' } });
   if (!isAdmin()) {
     f.content.append(h('div', { class: 'card' }, 'Only admins can change call recording settings.'));
     return f.el;
   }
   const s = await api('/calls/settings');
-  appendAutoSetup(f, s);
+  const d = s.drive || {};
+  const o = s.online || {};
+  const hasNumber = s.numbers.length > 0;
+  const ready = d.connected && !d.last_error && o.key_set && hasNumber;
 
-  // calling numbers
+  // ---- status ----
+  f.content.append(section('Status', list(
+    statusRow('1 · Google Drive folder', d.connected ? `${d.folder_name} · ${d.last_error ? 'problem — see below' : d.last_check ? `checked ${relTime(new Date(d.last_check))}` : 'first check within 2 min'}` : 'Not connected', d.connected && !d.last_error),
+    statusRow('2 · Online AI key', o.from_env ? 'Set on the server' : o.key_set ? `Saved (…${o.hint || ''})` : 'Not set', o.key_set),
+    statusRow('3 · Company calling number', hasNumber ? s.numbers.map((n) => n.number).join(', ') : 'Not set', hasNumber)),
+  { footer: ready
+    ? 'Everything is set. New calls in the Drive folder reach the lead (transcript + verdict) in a few minutes.'
+    : 'Finish the 3 steps below once. Then set up each sales phone (steps at the bottom).' }));
+
+  // ---- 1. Google Drive folder ----
+  const keyFile = h('input', { type: 'file', accept: '.json,application/json', class: 'sr-only', id: 'sa-key-file' });
+  const keyName = h('span', { class: 'row-detail ellipsis' }, d.sa_email ? 'Saved — choose to replace' : 'Choose…');
+  let keyJson = '';
+  keyFile.addEventListener('change', async () => {
+    const file = keyFile.files[0];
+    keyJson = file ? await file.text() : '';
+    keyName.textContent = file ? file.name : 'Choose…';
+  });
+  const folder = h('input', { type: 'url', placeholder: 'Paste the folder link', value: d.folder_id ? `https://drive.google.com/drive/folders/${d.folder_id}` : '', autocomplete: 'off' });
+  const connect = h('button', { class: 'btn mt16', type: 'button' }, d.connected ? 'Save' : 'Connect Drive');
+  connect.addEventListener('click', busy(connect, async () => {
+    if (!d.sa_email && !keyJson) throw new Error('Choose the key file (.json) first');
+    await api('/calls/drive', { method: 'PUT', body: { folder: folder.value.trim(), ...(keyJson ? { service_account: keyJson } : {}) } });
+    toast('Drive folder connected');
+    rerender();
+  }));
+  const driveForm = h('div', {},
+    list(
+      h('label', { class: 'row', for: 'sa-key-file' }, h('div', { class: 'row-body' }, h('div', { class: 'row-title' }, 'Google key file')), keyName, chevron(), keyFile),
+      h('div', { class: 'field-row' }, h('label', {}, 'Folder link'), folder)),
+    connect);
+  const checkNow = h('button', { class: 'btn small tinted', type: 'button' }, icon('waveform'), 'Check Now');
+  checkNow.addEventListener('click', busy(checkNow, async () => { await api('/calls/check-now', { method: 'POST' }); toast('Checked'); rerender(); }));
+  const change = h('button', { class: 'btn small gray', type: 'button' }, 'Change');
+  const disconnect = h('button', { class: 'btn small gray', type: 'button' }, 'Disconnect');
+  disconnect.addEventListener('click', busy(disconnect, async () => {
+    if (!(await confirmAction('Stop taking recordings from this Drive folder? Recordings already in the CRM stay.', 'Disconnect'))) return;
+    await api('/calls/drive', { method: 'DELETE' });
+    rerender();
+  }));
+  if (d.connected) {
+    driveForm.hidden = true;
+    change.addEventListener('click', () => { driveForm.hidden = !driveForm.hidden; });
+  }
+  const saRow = d.sa_email ? h('div', { class: 'row' },
+    h('div', { class: 'row-body' }, h('div', { class: 'row-title' }, 'Shared with'), h('div', { class: 'row-sub ellipsis' }, d.sa_email)),
+    h('button', { class: 'nav-btn', type: 'button', 'aria-label': 'Copy email', onClick: () => copyText(d.sa_email) }, icon('copy'))) : null;
+  f.content.append(section('1 · Google Drive folder', h('div', { class: 'vstack' },
+    d.last_error ? h('div', { class: 'notice' }, d.last_error) : null,
+    d.connected ? list(
+      h('div', { class: 'row' }, h('div', { class: 'row-body' }, h('div', { class: 'row-title' }, d.folder_name),
+        h('div', { class: 'row-sub' }, `${d.fetched} calls taken${d.last_check ? ` · checked ${relTime(new Date(d.last_check))}` : ''}`)),
+      h('span', { class: `chip ${d.last_error ? 'overdue' : 'st-won'}` }, d.last_error ? 'Problem' : 'On')),
+      saRow) : saRow ? list(saRow) : null,
+    d.connected ? h('div', { class: 'hstack' }, checkNow, change, disconnect) : null,
+    driveForm),
+  { footer: 'The phones upload call recordings into this Drive folder; the CRM takes new ones every 2 minutes and can read only this folder. The key file and folder are made once in Google Cloud — see docs/COMPANY_SETUP.md.' }));
+
+  // ---- 2. Online AI key ----
+  const keyIn = h('input', { type: 'password', placeholder: o.key_set ? 'Paste a new key to replace' : 'gsk_…', autocomplete: 'off' });
+  const saveKey = h('button', { class: 'btn mt16', type: 'button' }, 'Save Key');
+  saveKey.addEventListener('click', busy(saveKey, async () => {
+    if (!keyIn.value.trim()) throw new Error('Paste the Groq key first');
+    await api('/calls/online-key', { method: 'PUT', body: { key: keyIn.value.trim() } });
+    toast('Key saved');
+    rerender();
+  }));
+  const removeKey = h('button', { class: 'btn small gray mt8', type: 'button' }, 'Remove Key');
+  removeKey.addEventListener('click', busy(removeKey, async () => {
+    if (!(await confirmAction('Remove the online AI key? New calls then wait until a key is added.', 'Remove'))) return;
+    await api('/calls/online-key', { method: 'DELETE' });
+    rerender();
+  }));
+  const st = o.status;
+  f.content.append(section('2 · Online AI key (free)', h('div', { class: 'vstack' },
+    st && st.ok === false && st.error ? h('div', { class: 'notice' }, st.error) : null,
+    o.unreadable ? h('div', { class: 'notice' }, 'The saved key cannot be read any more (SETTINGS_SECRET or DB_PASSWORD changed). Paste it again.') : null,
+    o.from_env
+      ? list(h('div', { class: 'row' }, h('div', { class: 'row-body' }, h('div', { class: 'row-title' }, 'Groq API key'),
+        h('div', { class: 'row-sub' }, 'Set on the server (GROQ_API_KEY)')), h('span', { class: 'chip st-won' }, 'On')))
+      : h('div', {}, list(h('div', { class: 'field-row' }, h('label', {}, 'Groq key'), passwordField(keyIn))), saveKey, o.key_set ? removeKey : null)),
+  { footer: 'Turns each call into text and writes the verdict, from this server — no PC needed. Free key: console.groq.com → API Keys → Create. Audio and transcripts are sent to Groq; the free plan has a daily limit.' }));
+
+  // ---- 3. numbers + advanced (one Save) ----
   const rows = [];
   const numbersList = h('div', { class: 'list' });
   function addRow(n = { number: '', label: '' }) {
     if (rows.length >= 5) return toast('Max 5 numbers', 'error');
     const num = h('input', { type: 'tel', value: n.number, placeholder: '+91 98xxxxxxxx', maxlength: '20', autocomplete: 'off' });
-    const label = h('input', { value: n.label || '', placeholder: 'e.g. Office SIM', maxlength: '40', autocomplete: 'off' });
+    const label = h('input', { value: n.label || '', placeholder: 'Label, e.g. Office SIM', maxlength: '40', autocomplete: 'off' });
     const row = h('div', { class: 'field-row' }, num, label, h('button', { class: 'nav-btn', type: 'button', 'aria-label': 'Remove number', onClick: () => {
       rows.splice(rows.findIndex((x) => x.row === row), 1);
       row.remove();
@@ -292,157 +390,78 @@ export async function callSettingsView() {
   const keep = h('select', {}, [[7, '7 days'], [30, '30 days'], [90, '90 days'], [365, '1 year'], [0, 'Forever']].map(([v, l]) => h('option', { value: v }, l)));
   keep.value = String(s.keep_audio_days);
   const onlyLeads = h('input', { type: 'checkbox', checked: s.auto_only_leads });
-  const engine = h('select', {}, [['auto', 'Auto'], ['online', 'Online AI (free)'], ['local', 'Worker PC (Ollama)'], ['claude', 'Claude']].map(([v, l]) => h('option', { value: v }, l)));
+  const engine = h('select', {}, [['auto', 'Auto'], ['online', 'Online AI'], ['local', 'Worker PC (Ollama)'], ['claude', 'Claude (paid)']].map(([v, l]) => h('option', { value: v }, l)));
   engine.value = s.ai_engine || 'auto';
-  const sttBy = h('select', {}, [['auto', 'Auto'], ['online', 'Online AI (free)'], ['worker', 'Worker PC']].map(([v, l]) => h('option', { value: v }, l)));
+  const sttBy = h('select', {}, [['auto', 'Auto'], ['online', 'Online AI'], ['worker', 'Worker PC']].map(([v, l]) => h('option', { value: v }, l)));
   sttBy.value = s.transcribe_by || 'auto';
   const sttLang = h('select', {}, [['', 'Auto-detect'], ['hi', 'Hindi'], ['en', 'English']].map(([v, l]) => h('option', { value: v }, l)));
   sttLang.value = s.stt_language || '';
-  const save = h('button', { class: 'btn mt16', type: 'button' }, 'Save');
-  save.addEventListener('click', async () => {
+  const saveSettings = async (btn) => {
     const numbers = rows.map((x) => ({ number: x.num.value.trim(), label: x.label.value.trim() })).filter((x) => x.number);
-    save.disabled = true;
-    try {
+    await busy(btn, async () => {
       await api('/calls/settings', { method: 'PUT', body: { numbers, keep_audio_days: Number(keep.value), auto_only_leads: onlyLeads.checked, ai_engine: engine.value, transcribe_by: sttBy.value, stt_language: sttLang.value } });
       toast('Saved');
       rerender();
-    } catch (e) { toast(e.message, 'error'); } finally { save.disabled = false; }
-  });
-  f.content.append(
-    section('Company calling numbers', h('div', {}, numbersList,
-      h('button', { class: 'btn small tinted mt8', type: 'button', onClick: () => addRow() }, icon('plus'), 'Add number')),
-    { footer: 'The SIM number(s) your team calls from. Today your own number, later the new company SIM — just change it here. Used so the CRM never mistakes your own number for the customer’s.' }),
-    section('Keep audio files', list(h('div', { class: 'field-row' }, h('label', {}, 'Delete after'), keep)),
-      { footer: 'Old audio is deleted to save space and protect privacy. Transcripts and AI notes stay.' }),
-    section('Auto-fetch', list(h('div', { class: 'field-row' }, h('label', {}, 'Only lead calls'), h('div', { class: 'grow' }),
-      h('label', { class: 'switch' }, onlyLeads, h('span')))),
-    { footer: 'On: recordings fetched automatically whose number is not on any lead (personal calls) are thrown away at once and never stored. Manual uploads are always kept.' }),
-    section('Who does the work', list(
-      h('div', { class: 'field-row' }, h('label', {}, 'Transcript'), sttBy),
-      h('div', { class: 'field-row' }, h('label', {}, 'Call language'), sttLang),
-      h('div', { class: 'field-row' }, h('label', {}, 'AI verdict'), engine)),
-    { footer: `Online AI: this server does it with the free Groq key — no PC needed. Worker PC: worker/transcribe.py (Whisper + Ollama) on a PC. Claude: paid key on the server. Auto picks Online AI when its key is set. Now: transcript by ${ENGINE_NAME[s.transcribe_active]}, verdict by ${ENGINE_NAME[s.ai_engine_active]}.` }),
-    save,
-  );
+    })();
+  };
+  const saveNumbers = h('button', { class: 'btn mt16', type: 'button' }, 'Save');
+  saveNumbers.addEventListener('click', () => saveSettings(saveNumbers));
+  f.content.append(section('3 · Company calling number', h('div', {}, numbersList,
+    h('button', { class: 'btn small tinted mt8', type: 'button', onClick: () => addRow() }, icon('plus'), 'Add number'), saveNumbers),
+  { footer: 'The SIM number(s) your team calls from (today your own, later the company SIM — just change it here). The CRM ignores these numbers when it reads the customer number from a recording.' }));
 
-  // worker
+  // ---- phone steps ----
+  f.content.append(section('Each sales phone (once, 5 min)', h('div', { class: 'card subhead' }, h('ol', { class: 'rec-list' },
+    h('li', {}, 'Phone app → Settings → Call recording → Always (Samsung: Record calls automatically → All calls). Pixel / Motorola / Nokia phones cannot record calls.'),
+    h('li', {}, 'Install "Autosync for Google Drive" and sign in with the Gmail that owns the Drive folder.'),
+    h('li', {}, `Folder pair: phone call-recordings folder (Samsung: Recordings/Call, Xiaomi: MIUI/sound_recorder/call_rec) → Drive folder "${d.folder_name || 'Client Calls'}". Sync: Upload only.`),
+    h('li', {}, 'Phone Settings → Apps → Autosync → Battery → Unrestricted.'),
+    h('li', {}, 'Call leads normally. Do not save leads as phone contacts — the file name must contain the number.'))),
+  { footer: 'Test: call a lead for 1 minute, wait 3–5 minutes, then open Call Recordings.' }),
+  h('a', { class: 'btn gray mt16', href: '#/calls' }, 'Open Call Recordings'));
+
+  // ---- advanced (hidden by default) ----
   const seen = s.worker_last_seen ? new Date(s.worker_last_seen) : null;
-  const online = seen && Date.now() - seen.getTime() < 3 * 60_000;
+  const workerOnline = seen && Date.now() - seen.getTime() < 3 * 60_000;
   const q = s.queue || {};
   const keyBox = h('div');
-  const keyBtn = h('button', { class: 'btn tinted mt8', type: 'button' }, icon('key'), s.worker_key ? 'Create New Worker Key' : 'Create Worker Key');
+  const keyBtn = h('button', { class: 'btn small tinted mt8', type: 'button' }, icon('key'), s.worker_key ? 'Create New Worker Key' : 'Create Worker Key');
   keyBtn.addEventListener('click', async () => {
     if (s.worker_key && !(await confirmAction('Create a new key? The worker using the old key will stop until you update its .env file.', 'Create'))) return;
     try {
       const { key } = await api('/calls/worker-key', { method: 'POST' });
       const env = `CRM_URL=${location.origin}\nWORKER_KEY=${key}`;
       keyBox.replaceChildren(section('Worker key', h('div', { class: 'vstack' },
-        h('div', { class: 'notice' }, 'Copy it now — it is shown only once. Paste these two lines in worker/.env on the transcription PC.'),
+        h('div', { class: 'notice' }, 'Copy it now — it is shown only once. Paste these two lines in worker/.env on the PC.'),
         h('div', { class: 'code-box' }, env),
         h('button', { class: 'btn small tinted', type: 'button', onClick: () => copyText(env) }, icon('copy'), 'Copy'))));
     } catch (e) { toast(e.message, 'error'); }
   });
-  f.content.append(
-    section('Worker PC (optional)', list(
+  const saveAdv = h('button', { class: 'btn mt16', type: 'button' }, 'Save');
+  saveAdv.addEventListener('click', () => saveSettings(saveAdv));
+  const advanced = h('div', { hidden: true },
+    section('Recordings', list(
+      h('div', { class: 'field-row' }, h('label', {}, 'Keep audio'), keep),
+      h('div', { class: 'field-row' }, h('label', {}, 'Only lead calls'), h('div', { class: 'grow' }), h('label', { class: 'switch' }, onlyLeads, h('span')))),
+    { footer: 'Transcripts and AI notes stay after the audio is deleted. "Only lead calls": recordings whose number is not on any lead (personal calls) are thrown away at once and never stored.' }),
+    section('Who does the work', list(
+      h('div', { class: 'field-row' }, h('label', {}, 'Transcript'), sttBy),
+      h('div', { class: 'field-row' }, h('label', {}, 'Call language'), sttLang),
+      h('div', { class: 'field-row' }, h('label', {}, 'AI verdict'), engine)),
+    { footer: `Keep both on Auto (= Online AI once its key is set). Now: transcript by ${ENGINE_NAME[s.transcribe_active]}, verdict by ${ENGINE_NAME[s.ai_engine_active]}.` }),
+    saveAdv,
+    section('Worker PC (not needed with Online AI)', list(
       h('div', { class: 'row' }, h('div', { class: 'row-body' }, h('div', { class: 'row-title' }, 'Status'),
-        h('div', { class: 'row-sub' }, seen ? `${online ? 'Online' : 'Offline'} · last seen ${relTime(seen)}${s.worker_info ? ` · ${s.worker_info}` : ''}` : 'Never connected')),
-      h('span', { class: `chip ${online ? 'st-won' : 'overdue'}` }, online ? 'Online' : 'Offline')),
-      h('div', { class: 'row' }, h('div', { class: 'row-body' }, h('div', { class: 'row-title' }, 'Key'),
-        h('div', { class: 'row-sub' }, s.worker_key ? `${s.worker_key.prefix}… · created ${fmtDateTime(s.worker_key.created_at)}` : 'No key yet'))),
+        h('div', { class: 'row-sub' }, seen ? `${workerOnline ? 'Online' : 'Offline'} · last seen ${relTime(seen)}${s.worker_info ? ` · ${s.worker_info}` : ''}` : 'Never connected'))),
       h('div', { class: 'row' }, h('div', { class: 'row-body' }, h('div', { class: 'row-title' }, 'Queue'),
-        h('div', { class: 'row-sub' }, `${q.pending || 0} waiting · ${(q.transcribing || 0) + (q.analyzing || 0)} working · ${q.done || 0} done · ${q.failed || 0} failed`))),
-      h('div', { class: 'row' }, h('div', { class: 'row-body' }, h('div', { class: 'row-title' }, 'AI verdict'),
-        h('div', { class: 'row-sub' }, s.ai_engine_active === 'local'
-          ? (/ \+ \S+/.test(s.worker_info || '') ? `Local AI on the worker PC (${s.worker_info.split(' + ').pop()})` : 'Local AI — waiting for the worker with Ollama (see worker/README.md)')
-          : s.ai_engine_active === 'online' ? (s.online.key_set ? 'Online AI (Groq) on this server' : 'Online AI — add the free key above')
-            : s.ai_enabled ? 'Claude (API key set)' : 'Claude — add ANTHROPIC_API_KEY on the server, or choose Online AI.')))),
-    { footer: 'Optional. Only needed when Transcript is "Worker PC": run worker/transcribe.py on an always-on PC or VPS — see worker/README.md.' }),
-    keyBtn, keyBox,
-    section('Each sales phone (once, 5 min)', h('div', { class: 'card subhead' }, h('ol', { class: 'rec-list' },
-      h('li', {}, 'Phone app → Settings → Call recording → Always (Samsung: Record calls automatically → All calls). Samsung, Xiaomi/Redmi, Realme, Oppo, OnePlus work; Pixel / Motorola / Nokia (Google Phone app) do not.'),
-      h('li', {}, 'Install "Autosync for Google Drive", sign in with the company Gmail (the Drive that has the connected folder).'),
-      h('li', {}, `Create a folder pair: phone folder = call recordings (Samsung: Recordings/Call, Xiaomi: MIUI/sound_recorder/call_rec) → Drive folder = ${s.drive.folder_name || 'the connected folder'}. Sync method: Upload only, instant sync on.`),
-      h('li', {}, 'Phone Settings → Apps → Autosync → Battery → Unrestricted.'),
-      h('li', {}, 'Done. Call leads normally; each call reaches the lead with transcript, verdict and follow-up in a few minutes.'))),
-    { footer: 'Do not save leads as phone contacts: many phones then put the contact name instead of the number in the file name, and the CRM cannot match it.' }),
-    h('a', { class: 'btn gray mt16', href: '#/calls' }, 'Open Call Recordings'),
-  );
+        h('div', { class: 'row-sub' }, `${q.pending || 0} waiting · ${(q.transcribing || 0) + (q.analyzing || 0)} working · ${q.done || 0} done · ${q.failed || 0} failed`)))),
+    { footer: 'Only for running Whisper + Ollama on your own PC instead of Online AI — see worker/README.md.' }),
+    keyBtn, keyBox);
+  const advBtn = h('button', { class: 'btn gray mt16', type: 'button' }, 'Show Advanced Settings');
+  advBtn.addEventListener('click', () => {
+    advanced.hidden = !advanced.hidden;
+    advBtn.textContent = advanced.hidden ? 'Show Advanced Settings' : 'Hide Advanced Settings';
+  });
+  f.content.append(advBtn, advanced);
   return f.el;
-}
-
-const ENGINE_NAME = { online: 'Online AI (Groq)', worker: 'Worker PC', local: 'Worker PC (Ollama)', claude: 'Claude' };
-
-/** Top of the setup page: the two things that make it fully automatic without any PC. */
-function appendAutoSetup(f, s) {
-  const d = s.drive || {};
-  const o = s.online || {};
-  const busy = (btn, fn) => async () => {
-    btn.disabled = true;
-    try { await fn(); } catch (e) { toast(e.message, 'error'); } finally { btn.disabled = false; }
-  };
-
-  // 1. Google Drive folder
-  const keyFile = h('input', { type: 'file', accept: '.json,application/json' });
-  const keyText = h('textarea', { placeholder: 'Or paste the service-account key (JSON) here', rows: '3', autocomplete: 'off', spellcheck: 'false' });
-  keyFile.addEventListener('change', async () => { if (keyFile.files[0]) keyText.value = await keyFile.files[0].text(); });
-  const folder = h('input', { type: 'url', placeholder: 'https://drive.google.com/drive/folders/…', value: d.folder_id ? `https://drive.google.com/drive/folders/${d.folder_id}` : '', autocomplete: 'off' });
-  const connect = h('button', { class: 'btn small mt8', type: 'button' }, d.connected ? 'Save Folder' : 'Connect Drive');
-  connect.addEventListener('click', busy(connect, async () => {
-    await api('/calls/drive', { method: 'PUT', body: { folder: folder.value.trim(), ...(keyText.value.trim() ? { service_account: keyText.value.trim() } : {}) } });
-    toast('Drive folder connected');
-    rerender();
-  }));
-  const driveRows = [];
-  if (d.connected) {
-    driveRows.push(h('div', { class: 'row' }, h('div', { class: 'row-body' }, h('div', { class: 'row-title' }, `Connected · ${d.folder_name}`),
-      h('div', { class: 'row-sub' }, `${d.last_check ? `checked ${relTime(new Date(d.last_check))}` : 'first check within 2 min'} · ${d.fetched} calls taken`)),
-    h('span', { class: `chip ${d.last_error ? 'overdue' : 'st-won'}` }, d.last_error ? 'Problem' : 'On')));
-  }
-  if (d.sa_email) {
-    driveRows.push(h('div', { class: 'row' },
-      h('div', { class: 'row-body' }, h('div', { class: 'row-title' }, 'Share the folder with'), h('div', { class: 'row-sub ellipsis' }, d.sa_email)),
-      h('button', { class: 'nav-btn', type: 'button', 'aria-label': 'Copy email', onClick: () => copyText(d.sa_email) }, icon('copy'))));
-  }
-  const checkNow = h('button', { class: 'btn small tinted', type: 'button' }, icon('waveform'), 'Check Now');
-  checkNow.addEventListener('click', busy(checkNow, async () => { await api('/calls/check-now', { method: 'POST' }); toast('Checked'); rerender(); }));
-  const disconnect = h('button', { class: 'btn small gray', type: 'button' }, 'Disconnect');
-  disconnect.addEventListener('click', busy(disconnect, async () => {
-    if (!(await confirmAction('Stop taking recordings from this Drive folder? Recordings already in the CRM stay.', 'Disconnect'))) return;
-    await api('/calls/drive', { method: 'DELETE' });
-    rerender();
-  }));
-  f.content.append(section('1 · Google Drive folder', h('div', { class: 'vstack' },
-    d.last_error ? h('div', { class: 'notice' }, d.last_error) : null,
-    driveRows.length ? list(...driveRows) : null,
-    h('div', { class: 'card vstack' },
-      d.connected ? null : h('div', { class: 'subhead' }, 'The phones sync call recordings into one Google Drive folder; the CRM takes new ones from there every 2 minutes.'),
-      h('div', { class: 'footnote secondary' }, d.sa_email ? 'Google key saved. To change it, choose a new file:' : 'Google service-account key (.json):'),
-      keyFile, keyText,
-      h('div', { class: 'footnote secondary' }, 'Drive folder link:'), folder, connect),
-    d.connected ? h('div', { class: 'hstack' }, checkNow, disconnect) : null),
-  { footer: 'One-time: Google Cloud console → new project → enable "Google Drive API" → Service accounts → create → Keys → Add key → JSON. Then in Google Drive share the folder (e.g. Client Calls) with the service account email as Viewer. The CRM can read only that folder.' }));
-
-  // 2. Online AI key
-  const keyIn = h('input', { type: 'password', placeholder: o.key_set ? `Saved key …${o.hint || ''} — paste a new one to change` : 'gsk_…', autocomplete: 'off' });
-  const saveKey = h('button', { class: 'btn small mt8', type: 'button' }, 'Save Key');
-  saveKey.addEventListener('click', busy(saveKey, async () => {
-    await api('/calls/online-key', { method: 'PUT', body: { key: keyIn.value.trim() } });
-    toast('Key saved');
-    rerender();
-  }));
-  const removeKey = h('button', { class: 'btn small gray mt8', type: 'button' }, 'Remove Key');
-  removeKey.addEventListener('click', busy(removeKey, async () => {
-    if (!(await confirmAction('Remove the online AI key? New calls then wait until a key is added or a worker PC runs.', 'Remove'))) return;
-    await api('/calls/online-key', { method: 'DELETE' });
-    rerender();
-  }));
-  const st = o.status;
-  f.content.append(section('2 · Online AI (free)', h('div', { class: 'vstack' },
-    st && st.ok === false && st.error ? h('div', { class: 'notice' }, st.error) : null,
-    o.unreadable ? h('div', { class: 'notice' }, 'The saved key cannot be read any more (SETTINGS_SECRET or DB_PASSWORD changed). Paste it again.') : null,
-    list(h('div', { class: 'row' }, h('div', { class: 'row-body' }, h('div', { class: 'row-title' }, 'Groq API key'),
-      h('div', { class: 'row-sub' }, o.from_env ? 'Set on the server (GROQ_API_KEY)' : o.key_set ? `Saved (…${o.hint || ''})` : 'Not set')),
-    h('span', { class: `chip ${o.key_set ? 'st-won' : 'overdue'}` }, o.key_set ? 'On' : 'Off'))),
-    o.from_env ? null : h('div', { class: 'card vstack' }, passwordField(keyIn), h('div', { class: 'hstack' }, saveKey, o.key_set ? removeKey : null))),
-  { footer: 'Free key: console.groq.com → sign in with Google → API Keys → Create. It turns calls into text (Whisper) and writes the verdict, from this server — no PC needed. Audio and transcripts are sent to Groq; the free plan has a daily limit.' }));
 }

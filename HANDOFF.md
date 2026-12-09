@@ -104,6 +104,7 @@ public/js/ui.js            Safe DOM builder h(), icons, sheets, toasts, formatte
 public/js/views/*.js       Screens: auth, home, leads, lead, reports, ask (Ask AI chat), calls (recordings + setup), import, campaigns, settings, components, frame
 scripts/                   migrate, create-admin, import-file (CLI), smoke-test (43 end-to-end checks vs a running server)
 docs/USER_GUIDE.md         Hinglish guide for telecallers/managers (share with the team)
+docs/COMPANY_SETUP.md      Hinglish steps to move call recording from the owner's number/Gmail to the company SIM/Gmail
 tests/core.test.js         Unit tests for importer, scoring, pipeline rules, xlsx reader, timezones
 tests/calls.test.js        Unit tests for recording file-name parsing + local AI schema
 tests/online.test.js       Unit tests for secret encryption, Drive folder links, service-account key checks
@@ -300,6 +301,15 @@ Done:
       unshared folder 404. Unit tests 15/15. UI checked at 375px. **Not yet tested against the real Google and Groq
       APIs** (no keys locally) — first real test on Hostinger with the owner's Drive folder + Groq key.
 
+- [x] **Real Google Drive + real Groq tested** (2026-12-10, owner's own Gmail — temporary until the company Gmail):
+      Google Cloud project `Sales CRM` (No organization), Drive API on, service account `crm-reader` (no roles), JSON
+      key; Drive folder *Client Calls* shared with it as Viewer. Local CRM: Connect Drive 200, Check now OK; a test
+      upload went transcript → verdict (follow_up, interest 80, Hinglish summary) via Groq in 6 s. Owner's Drive is
+      96% full — recordings will stop syncing when it is full.
+- [x] Setup page simplified (2026-12-10): status card (3 steps Done/To do), 1 Drive folder (styled key-file picker,
+      folder link, Check now / Change / Disconnect), 2 Online AI key, 3 company number, phone steps; engines,
+      retention and the worker PC moved under "Show Advanced Settings".
+
 Next (in priority order):
 1. Deploy to Hostinger (follow `docs/DEPLOY_HOSTINGER.md`), create admin, import the 3 tabs, add telecallers.
 2. Connect Claude Desktop for the boss using a token (Settings → Claude Connector).
@@ -307,7 +317,10 @@ Next (in priority order):
 4. **Meta Lead Ads webhook** → leads arrive automatically (needs Meta Business app + page access token).
 5. WhatsApp templates / click-to-WhatsApp with pre-filled message per campaign.
 6. Per-campaign custom stages (the `campaigns.settings` JSON column is reserved for this).
-7. **Call recordings — go live (no PC):** set `RECORDINGS_DIR` + `SETTINGS_SECRET` on Hostinger, then Call Recording
+7. **Owner's next step:** upload the new zip to Hostinger with `RECORDINGS_DIR`, `SETTINGS_SECRET`, `GROQ_API_KEY`,
+   then connect Drive + company number on the live setup page; later switch to the company SIM/Gmail with
+   docs/COMPANY_SETUP.md.
+   **Call recordings — go live (no PC):** set `RECORDINGS_DIR` + `SETTINGS_SECRET` on Hostinger, then Call Recording
    Setup: connect the Drive folder (service account, see docs/DEPLOY_HOSTINGER.md), paste the Groq key, add the
    company number; set up each phone (steps on the page). Test with 2–3 real calls: check the phone's file names match
    `parseRecordingName` (add a pattern + unit test if not) and that the format is one Groq accepts (m4a/mp3/wav/ogg —
@@ -409,3 +422,6 @@ My task for you now: <DESCRIBE THE TASK HERE>
   `SETTINGS_SECRET`). Routes `PUT/DELETE /api/calls/drive`, `PUT/DELETE /api/calls/online-key`, `POST /api/calls/check-now`.
   Setup page: Drive folder + Online AI sections at the top, phone steps, worker marked optional; "Drive" chip.
   `/worker/next` returns 204 while transcription is online.
+- **2026-12-10** — Real Google Drive (service account) + Groq tested from the local CRM. Call Recording Setup page
+  simplified (status card, 3 numbered steps, advanced settings hidden). `docs/COMPANY_SETUP.md`: steps to move to the
+  company SIM + company Gmail later.
