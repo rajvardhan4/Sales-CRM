@@ -224,6 +224,7 @@ export async function processRecording(id) {
 // ---------------- local AI (Ollama on the worker PC) ----------------
 const LOCAL_SYSTEM = `${SYSTEM}
 First note what the customer said (summary, key_points, objections, interest), then decide the verdict from that.
+interest is a whole number from 0 to 100 (not 1-5 or 1-10): 0-20 none, 30-50 some, 60-80 clearly interested, 90-100 ready to buy.
 no_answer and wrong_number are ONLY for calls where the customer did not really talk; if the customer discussed needs, budget or timing it is hot, follow_up or not_interested.
 Reply with ONE JSON object only (no other text), with exactly these fields:
 summary, key_points, objections, interest, verdict, outcome, next_step, followup_in_days.`;

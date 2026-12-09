@@ -264,6 +264,9 @@ Done:
       no key 401, unclaimed 409, invalid engine 400. Unit tests 12/12. Default `qwen2.5:7b` on the same call: Hot,
       interest 80, follow-up tomorrow, 4 correct key points, 79 s (incl. model load). Still to check on the real worker
       PC with 5–10 real Hindi/Hinglish calls (the test call was English TTS).
+      Auto-fetch tested on this PC with the real Google Drive for desktop folder (`G:\My Drive\Client Calls`): file
+      dropped in → worker picked it up → lead matched → Whisper → qwen verdict → logged, no manual upload. Qwen once
+      returned interest 3 for a Hot call (1–5 scale); the local prompt now spells out the 0–100 scale (re-run: 80).
 
 Next (in priority order):
 1. Deploy to Hostinger (follow `docs/DEPLOY_HOSTINGER.md`), create admin, import the 3 tabs, add telecallers.
@@ -362,3 +365,5 @@ My task for you now: <DESCRIBE THE TASK HERE>
   `ai_engine` (auto/local/claude) on the setup page; `/worker/next-analysis`, `/worker/recordings/:id/analysis`,
   `/analysis-fail`; prompt + JSON schema built server-side, answer zod-validated; activity `via 'local_ai'`; review
   footer shows which AI wrote it. Worker v1.1. Only the worker PC installs anything; the team just uses the website.
+- **2026-12-09** — Local AI prompt states the 0–100 interest scale (qwen2.5:7b once answered on a 1–5 scale).
+  Auto-fetch verified end-to-end through a real Google Drive for desktop folder.
