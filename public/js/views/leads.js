@@ -1,0 +1,159 @@
+import { api, state, isManager, stageLabel } from '../api.js';
+import { h, icon, emptyState, openSheet, spinner, fmtNum, toast } from '../ui.js';
+import { frame, list } from './frame.js';
+import { leadRow } from './components.js';
+import { navigate } from '../app.js';
+
+const PAGE = 40;
+
+export async function leadsView({ mode, q }) {
+  const isToday = mode === 'today';
+  const filters = {
+    q: q.q || '',
+    view: isToday ? 'followups' : q.view || '',
+    stage: q.stage || '',
+    campaign_id: q.campaign_id || '',
+    owner: q.owner || '',
+    score_label: q.score_label || '',
+    sort: q.sort || '',
+  };
+
+  const filterBtn = h('button', { class: 'nav-btn', type: 'button', 'aria-label': 'Filters' }, icon('filter'));
+  const exportBtn = isManager() && !isToday ? h('button', { class: 'nav-btn', type: 'button', 'aria-label': 'Export CSV' }, icon('download')) : null;
+  const f = frame({
+    title: isToday ? 'Today' : 'Leads',
+    subtitle: isToday ? 'Follow-ups due today and overdue' : null,
+    right: h('div', { class: 'hstack' }, exportBtn, isToday ? null : filterBtn),
+    wide: true,
+  });
+
+  const searchInput = h('input', { type: 'search', placeholder: 'Name, phone, email, website', value: filters.q, 'aria-label': 'Search leads', autocapitalize: 'none', spellcheck: 'false' });
+  const countEl = h('div', { class: 'footnote secondary' });
+  const listWrap = h('div', { class: 'mt12' });
+  const more = h('button', { class: 'btn small gray load-more', type: 'button', hidden: true }, 'Load more');
+
+  const quick = isToday
+    ? [['followups', 'Due now'], ['untouched', 'Never contacted'], ['hot', 'Hot']]
+    : [['', 'All'], ['untouched', 'Not contacted'], ['followups', 'Follow-ups'], ['hot', 'Hot']];
+  const pills = h('div', { class: 'pills' });
+  function drawPills() {
+    pills.replaceChildren(...quick.map(([k, label]) => h('button', { type: 'button', class: `pill ${filters.view === k ? 'on' : ''}`, onClick: () => {
+      filters.view = k;
+      drawPills();
+      load(true);
+    } }, label)));
+    const active = [];
+    if (filters.stage) active.push(stageLabel(filters.stage === 'open' ? 'Open' : filters.stage));
+    if (filters.campaign_id) active.push(state.meta.campaigns.find((c) => String(c.id) === String(filters.campaign_id))?.name || 'Campaign');
+    if (filters.owner) active.push(filters.owner === 'me' ? 'Mine' : filters.owner === 'unassigned' ? 'Unassigned' : state.meta.users.find((u) => String(u.id) === filters.owner)?.name || 'Owner');
+    if (filters.score_label) active.push(filters.score_label);
+    if (active.length) {
+      pills.append(h('button', { type: 'button', class: 'pill on', onClick: () => {
+        filters.stage = ''; filters.campaign_id = ''; filters.owner = ''; filters.score_label = '';
+        drawPills();
+        load(true);
+      } }, `${active.join(' · ')}  ✕`));
+    }
+  }
+  drawPills();
+
+  f.content.append(
+    h('div', { class: 'search' }, icon('search'), searchInput),
+    h('div', { class: 'mt12' }, pills),
+    h('div', { class: 'hstack between mt12' }, countEl),
+    listWrap,
+    more,
+  );
+
+  let offset = 0;
+  let total = 0;
+  let seq = 0;
+  let rowsList = null;
+
+  async function load(reset) {
+    const my = ++seq;
+    if (reset) {
+      offset = 0;
+      listWrap.replaceChildren(spinner());
+      const qs = new URLSearchParams(Object.entries(filters).filter(([k, v]) => v && !(isToday && k === 'view' && v === 'followups')));
+      history.replaceState(null, '', `#/${isToday ? 'today' : 'leads'}${qs.toString() ? `?${qs}` : ''}`);
+    }
+    try {
+      const r = await api('/leads', { query: { ...filters, limit: PAGE, offset } });
+      if (my !== seq) return;
+      total = r.total;
+      countEl.textContent = `${fmtNum(total)} lead${total === 1 ? '' : 's'}`;
+      if (reset) {
+        if (!r.leads.length) {
+          listWrap.replaceChildren(isToday && filters.view === 'followups'
+            ? emptyState('checkCircle', 'All caught up', 'No follow-ups due. Pick "Never contacted" to start fresh calls.')
+            : emptyState('search', 'No leads', 'Try a different search or filter.'));
+          more.hidden = true;
+          return;
+        }
+        rowsList = list();
+        listWrap.replaceChildren(rowsList);
+      }
+      for (const l of r.leads) rowsList.append(leadRow(l, { showFollowup: filters.view === 'followups' }));
+      offset += r.leads.length;
+      more.hidden = offset >= total;
+    } catch (e) {
+      if (my === seq) listWrap.replaceChildren(emptyState('xCircle', 'Could not load leads', e.message));
+    }
+  }
+
+  let t;
+  searchInput.addEventListener('input', () => {
+    clearTimeout(t);
+    t = setTimeout(() => {
+      filters.q = searchInput.value.trim();
+      load(true);
+    }, 300);
+  });
+  more.addEventListener('click', () => load(false));
+
+  filterBtn.addEventListener('click', () => {
+    const sel = (name, options, value) => h('select', { name }, options.map(([v, label]) => {
+      const o = h('option', { value: v }, label);
+      if (String(v) === String(value)) o.selected = true;
+      return o;
+    }));
+    const stageSel = sel('stage', [['', 'Any'], ['open', 'Open (not closed)'], ...state.meta.stages.map((s) => [s.key, s.label])], filters.stage);
+    const campSel = sel('campaign_id', [['', 'All campaigns'], ...state.meta.campaigns.map((c) => [c.id, c.name])], filters.campaign_id);
+    const ownerSel = sel('owner', [['', 'Anyone'], ['me', 'Me'], ['unassigned', 'Unassigned'], ...(isManager() ? state.meta.users.map((u) => [String(u.id), u.name]) : [])], filters.owner);
+    const scoreSel = sel('score_label', [['', 'Any'], ['hot', 'Hot (70+)'], ['warm', 'Warm (50–69)'], ['cold', 'Cold (<50)']], filters.score_label);
+    const sortSel = sel('sort', [['', 'Newest first'], ['oldest', 'Oldest first'], ['score', 'Highest score'], ['followup', 'Follow-up time'], ['contacted', 'Recently contacted']], filters.sort);
+    const row = (label, el) => h('div', { class: 'field-row' }, h('label', {}, label), el);
+    openSheet({
+      title: 'Filters',
+      doneLabel: 'Apply',
+      content: h('div', { class: 'list mt8' },
+        row('Stage', stageSel), row('Campaign', campSel), row('Owner', ownerSel), row('Score', scoreSel), row('Sort', sortSel)),
+      onDone: () => {
+        filters.stage = stageSel.value;
+        filters.campaign_id = campSel.value;
+        filters.owner = ownerSel.value;
+        filters.score_label = scoreSel.value;
+        filters.sort = sortSel.value;
+        drawPills();
+        load(true);
+      },
+    });
+  });
+
+  exportBtn?.addEventListener('click', () => {
+    const qs = new URLSearchParams(Object.entries(filters).filter(([, v]) => v));
+    const a = h('a', { href: `/api/leads/export.csv?${qs}`, download: '' });
+    document.body.append(a);
+    a.click();
+    a.remove();
+    toast('Exporting…');
+  });
+
+  if (!isToday && isManager()) {
+    f.el.append(h('button', { class: 'fab', type: 'button', 'aria-label': 'Import leads', onClick: () => navigate('/import') }, icon('plus')));
+  }
+
+  load(true);
+  return f.el;
+}

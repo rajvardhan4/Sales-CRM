@@ -1,0 +1,211 @@
+import { api, state, isManager, isAdmin, loadMeta } from '../api.js';
+import { h, icon, chevron, avatar, toast, openSheet, fmtDateTime, relTime, copyText, confirmAction, emptyState } from '../ui.js';
+import { frame, section, list } from './frame.js';
+import { rerender, signedOut } from '../app.js';
+
+const linkRow = (href, iconName, color, title, detail) => h('a', { class: 'row with-icon', href },
+  h('div', { class: `row-icon ${color}` }, icon(iconName)),
+  h('div', { class: 'row-body' }, h('div', { class: 'row-title' }, title)),
+  detail ? h('div', { class: 'row-detail' }, detail) : null,
+  chevron());
+
+export async function settingsView() {
+  const f = frame({ title: 'Settings' });
+  const u = state.user;
+  f.content.append(
+    h('div', { class: 'list mt8' }, h('div', { class: 'row with-avatar' }, avatar(u.name),
+      h('div', { class: 'row-body' }, h('div', { class: 'title3' }, u.name), h('div', { class: 'row-sub' }, `${u.email} · ${u.role}`)))),
+    section(null, list(
+      linkRow('#/settings/connector', 'sparkles', 'bg-purple', 'Claude Connector'),
+      linkRow('#/settings/password', 'lock', 'bg-gray', 'Change Password'),
+    ), { footer: 'Connect Claude to ask questions about your pipeline in plain language.' }),
+  );
+  if (isManager()) {
+    f.content.append(section('Manage', list(
+      linkRow('#/import', 'upload', 'bg-green', 'Import Leads'),
+      linkRow('#/campaigns', 'megaphone', 'bg-blue', 'Campaigns'),
+      linkRow('#/settings/users', 'people', 'bg-orange', isAdmin() ? 'Team & Access' : 'Team'),
+      isAdmin() ? linkRow('#/settings/audit', 'shield', 'bg-indigo', 'Security Log') : null,
+    )));
+  }
+  f.content.append(section(null, list(h('button', { class: 'row danger', type: 'button', onClick: async () => {
+    if (!(await confirmAction('Sign out of Sales Pipeline?', 'Sign Out'))) return;
+    try { await api('/auth/logout', { method: 'POST' }); } catch { /* ignore */ }
+    signedOut();
+  } }, h('div', { class: 'row-body' }, h('div', { class: 'row-title' }, 'Sign Out'))))));
+  return f.el;
+}
+
+export async function passwordView() {
+  const f = frame({ title: 'Password', back: { href: '#/settings', label: 'Settings' } });
+  const cur = h('input', { type: 'password', autocomplete: 'current-password', placeholder: 'Required' });
+  const n1 = h('input', { type: 'password', autocomplete: 'new-password', placeholder: '10+ chars, letters & numbers' });
+  const n2 = h('input', { type: 'password', autocomplete: 'new-password', placeholder: 'Repeat' });
+  const btn = h('button', { class: 'btn mt24', type: 'button' }, 'Change Password');
+  btn.addEventListener('click', async () => {
+    if (n1.value !== n2.value) return toast('New passwords do not match', 'error');
+    btn.disabled = true;
+    try {
+      await api('/auth/password', { method: 'POST', body: { current: cur.value, next: n1.value } });
+      toast('Password changed. Other devices were signed out.');
+      cur.value = n1.value = n2.value = '';
+    } catch (e) { toast(e.message, 'error'); } finally { btn.disabled = false; }
+  });
+  f.content.append(section(null, list(
+    h('div', { class: 'field-row' }, h('label', {}, 'Current'), cur),
+    h('div', { class: 'field-row' }, h('label', {}, 'New'), n1),
+    h('div', { class: 'field-row' }, h('label', {}, 'Verify'), n2))), btn);
+  return f.el;
+}
+
+function userSheet(user) {
+  const name = h('input', { value: user?.name || '', placeholder: 'Full name', maxlength: '120', autocomplete: 'off' });
+  const email = h('input', { type: 'email', value: user?.email || '', placeholder: 'name@company.com', autocapitalize: 'none', autocomplete: 'off', disabled: Boolean(user) });
+  const role = h('select', {}, ['caller', 'manager', 'admin'].map((r) => h('option', { value: r }, r.charAt(0).toUpperCase() + r.slice(1))));
+  role.value = user?.role || 'caller';
+  const pw = h('input', { type: 'password', placeholder: user ? 'Leave empty to keep' : '10+ chars, letters & numbers', autocomplete: 'new-password' });
+  const active = h('input', { type: 'checkbox', checked: user ? Boolean(user.is_active) : true });
+  openSheet({
+    title: user ? 'Edit Member' : 'Add Member',
+    doneLabel: 'Save',
+    content: h('div', {},
+      h('div', { class: 'list mt8' },
+        h('div', { class: 'field-row' }, h('label', {}, 'Name'), name),
+        h('div', { class: 'field-row' }, h('label', {}, 'Email'), email),
+        h('div', { class: 'field-row' }, h('label', {}, 'Role'), role),
+        h('div', { class: 'field-row' }, h('label', {}, 'Password'), pw),
+        user ? h('div', { class: 'field-row' }, h('label', {}, 'Active'), h('div', { class: 'grow' }), h('label', { class: 'switch' }, active, h('span'))) : null),
+      h('div', { class: 'section-footer' }, 'Callers see their own leads and unassigned leads. Managers see everything, import leads and see reports. Admins also manage the team. Share the password privately; they can change it in Settings.')),
+    onDone: async () => {
+      try {
+        if (user) {
+          const body = { name: name.value.trim(), role: role.value, is_active: active.checked };
+          if (pw.value) body.password = pw.value;
+          await api(`/users/${user.id}`, { method: 'PATCH', body });
+        } else {
+          await api('/users', { method: 'POST', body: { name: name.value.trim(), email: email.value.trim(), role: role.value, password: pw.value } });
+        }
+        await loadMeta();
+        toast('Saved');
+        rerender();
+      } catch (e) {
+        toast(e.message, 'error');
+        return false;
+      }
+    },
+  });
+}
+
+export async function usersView() {
+  const f = frame({ title: 'Team', back: { href: '#/settings', label: 'Settings' },
+    right: isAdmin() ? h('button', { class: 'nav-btn', type: 'button', 'aria-label': 'Add member', onClick: () => userSheet(null) }, icon('plus')) : null });
+  const users = await api('/users');
+  f.content.append(section(null, list(...users.map((u) => h(isAdmin() ? 'button' : 'div', { class: 'row with-avatar', type: isAdmin() ? 'button' : null, onClick: isAdmin() ? () => userSheet(u) : null },
+    avatar(u.name),
+    h('div', { class: 'row-body' }, h('div', { class: 'row-title' }, `${u.name}${u.is_active ? '' : ' (disabled)'}`),
+      h('div', { class: 'row-sub' }, `${u.role} · ${u.email}`)),
+    h('div', { class: 'row-detail footnote' }, u.last_login_at ? relTime(u.last_login_at) : 'never'),
+    isAdmin() ? chevron() : null))),
+  { footer: isAdmin() ? 'Disabling a member signs them out everywhere and revokes their Claude tokens.' : null }));
+
+  if (isManager()) {
+    const callers = users.filter((u) => u.is_active);
+    const picks = new Set(callers.filter((u) => u.role === 'caller').map((u) => u.id));
+    const camp = h('select', {}, h('option', { value: '' }, 'All campaigns'), state.meta.campaigns.map((c) => h('option', { value: c.id }, c.name)));
+    const checks = callers.map((u) => {
+      const cb = h('input', { type: 'checkbox', checked: picks.has(u.id), onChange: (e) => (e.target.checked ? picks.add(u.id) : picks.delete(u.id)) });
+      return h('div', { class: 'field-row' }, h('label', { class: 'grow' }, u.name), h('label', { class: 'switch' }, cb, h('span')));
+    });
+    const btn = h('button', { class: 'btn tinted mt12', type: 'button' }, 'Distribute Unassigned Leads');
+    btn.addEventListener('click', async () => {
+      if (!picks.size) return toast('Pick at least one person', 'error');
+      btn.disabled = true;
+      try {
+        const r = await api('/leads/auto-assign', { method: 'POST', body: { campaign_id: camp.value ? Number(camp.value) : undefined, user_ids: [...picks] } });
+        toast(`${r.updated} leads assigned${r.remaining ? ` · ${r.remaining} left, tap again` : ''}`);
+      } catch (e) { toast(e.message, 'error'); } finally { btn.disabled = false; }
+    });
+    f.content.append(section('Auto-assign leads', h('div', {}, list(h('div', { class: 'field-row' }, h('label', {}, 'Campaign'), camp), ...checks), btn),
+      { footer: 'Gives open, unassigned leads to the selected people in turn, best score first (200 per tap).' }));
+  }
+  return f.el;
+}
+
+export async function connectorView() {
+  const f = frame({ title: 'Claude Connector', back: { href: '#/settings', label: 'Settings' } });
+  const tokens = await api('/tokens');
+  const mcpUrl = `${state.meta.appOrigin}/mcp`;
+  const box = h('div');
+
+  const showToken = (token) => {
+    const desktop = JSON.stringify({ mcpServers: { 'sales-pipeline': { command: 'npx', args: ['-y', 'mcp-remote', mcpUrl, '--header', 'Authorization:${CRM_TOKEN}'], env: { CRM_TOKEN: `Bearer ${token}` } } } }, null, 2);
+    const code = `claude mcp add --transport http sales-pipeline ${mcpUrl} --header "Authorization: Bearer ${token}"`;
+    box.replaceChildren(
+      section('Your new token', h('div', { class: 'vstack' },
+        h('div', { class: 'notice' }, 'Copy it now — it will not be shown again. Treat it like a password: anyone with it can read and update leads as you.'),
+        h('div', { class: 'code-box' }, token),
+        h('button', { class: 'btn small tinted', type: 'button', onClick: () => copyText(token) }, icon('copy'), 'Copy token'))),
+      section('Claude Desktop (config file)', h('div', { class: 'vstack' }, h('div', { class: 'code-box' }, desktop),
+        h('button', { class: 'btn small tinted', type: 'button', onClick: () => copyText(desktop) }, icon('copy'), 'Copy')),
+      { footer: 'Claude Desktop → Settings → Developer → Edit Config. Paste inside claude_desktop_config.json, save, restart Claude. Needs Node.js installed.' }),
+      section('Claude Code (terminal)', h('div', { class: 'vstack' }, h('div', { class: 'code-box' }, code),
+        h('button', { class: 'btn small tinted', type: 'button', onClick: () => copyText(code) }, icon('copy'), 'Copy'))),
+    );
+  };
+
+  const create = h('button', { class: 'btn mt16', type: 'button' }, icon('key'), 'Create Access Token');
+  create.addEventListener('click', () => {
+    const name = h('input', { placeholder: 'e.g. My laptop – Claude Desktop', maxlength: '80' });
+    openSheet({
+      title: 'New Token', doneLabel: 'Create',
+      content: h('div', { class: 'list mt8' }, h('div', { class: 'field-row' }, h('label', {}, 'Name'), name)),
+      onDone: async () => {
+        try {
+          const r = await api('/tokens', { method: 'POST', body: { name: name.value.trim() || 'Claude' } });
+          showToken(r.token);
+          refreshList();
+        } catch (e) { toast(e.message, 'error'); return false; }
+      },
+    });
+  });
+
+  const listWrap = h('div');
+  async function refreshList(rows) {
+    const data = rows || (await api('/tokens'));
+    listWrap.replaceChildren(section('Active tokens', data.length
+      ? list(...data.map((t) => h('div', { class: 'row' },
+        h('div', { class: 'row-body' }, h('div', { class: 'row-title' }, t.name),
+          h('div', { class: 'row-sub' }, `${t.token_prefix}… · created ${fmtDateTime(t.created_at)} · ${t.last_used_at ? `used ${relTime(t.last_used_at)}` : 'never used'}`)),
+        h('button', { class: 'nav-btn', type: 'button', onClick: async () => {
+          if (!(await confirmAction(`Revoke "${t.name}"? Claude will lose access through it.`, 'Revoke'))) return;
+          await api(`/tokens/${t.id}`, { method: 'DELETE' });
+          toast('Revoked');
+          refreshList();
+        } }, 'Revoke'))))
+      : h('div', { class: 'card subhead secondary' }, 'No tokens yet.')));
+  }
+  await refreshList(tokens);
+
+  f.content.append(
+    h('div', { class: 'card mt8' },
+      h('div', { class: 'hstack' }, h('div', { class: 'row-icon bg-purple' }, icon('sparkles')), h('div', { class: 'headline' }, 'Ask Claude about your pipeline')),
+      h('div', { class: 'subhead secondary mt8' }, 'Examples: "How many leads did we call this week?", "Who should I call first today?", "Which ad brings the best leads?", "Log that Rahul did not pick up, call tomorrow 5pm".')),
+    section('Server URL', h('div', { class: 'vstack' }, h('div', { class: 'code-box' }, mcpUrl)), { footer: 'Claude acts as you: callers only see their own and unassigned leads.' }),
+    create, box, listWrap,
+  );
+  return f.el;
+}
+
+export async function auditView() {
+  const f = frame({ title: 'Security Log', back: { href: '#/settings', label: 'Settings' } });
+  const rows = await api('/audit');
+  if (!rows.length) {
+    f.content.append(emptyState('shield', 'Nothing yet'));
+    return f.el;
+  }
+  f.content.append(section('Last 200 events', list(...rows.map((r) => h('div', { class: 'row' },
+    h('div', { class: 'row-body' }, h('div', { class: 'row-title' }, r.action.replace(/_/g, ' ')),
+      h('div', { class: 'row-sub' }, `${r.user_name || 'Unknown'} · ${r.ip || ''}${r.entity ? ` · ${r.entity} ${r.entity_id || ''}` : ''}`)),
+    h('div', { class: 'row-detail footnote' }, fmtDateTime(r.created_at)))))));
+  return f.el;
+}

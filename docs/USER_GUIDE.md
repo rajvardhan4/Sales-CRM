@@ -1,0 +1,36 @@
+# Sales Pipeline — Team Guide (Hinglish)
+
+## Telecaller ke liye (roz ka kaam)
+1. Phone par CRM kholo → Safari/Chrome menu se **"Add to Home Screen"** karo, ye app jaisa khulega.
+2. **Today** tab kholo: jinka follow-up aaj due hai ya overdue hai, wo sab yahan dikhenge.
+   Follow-ups khatam ho jayein toh **"Never contacted"** chuno aur upar wali leads (sabse zyada score) pehle call karo.
+3. Lead kholo, **call** dabao. Phone lag jayega aur call ke baad "Log Activity" sheet apne aap khulegi.
+4. Outcome chuno (No answer, Busy, Talked, Interested, Meeting booked, Not interested…), chahe toh note likho,
+   aur **next follow-up** set karo (Tomorrow / In 3 days…). **Save** dabao.
+   - Stage apne aap aage badh jayega (jaise Interested → Qualified).
+5. WhatsApp karna ho toh **whatsapp** button dabao. Message bhejne ke baad "Message sent" log kar do.
+6. Unassigned lead par kaam karoge toh wo apne aap tumhari ho jayegi.
+
+## Manager ke liye
+- **Home:** due follow-ups, kitni leads ko abhi tak contact nahi kiya, hot leads, pipeline, roz kitni nayi leads aayi.
+- **Reports:** kaun sa ad / ad set / platform achhi leads la raha hai (sirf count nahi, qualified, meetings aur won bhi),
+  aur kis caller ne kitni calls ki.
+- **Settings → Import Leads:** Google Sheet se *File → Download → Microsoft Excel* karo aur yahan upload karo.
+  Same file dobara upload karna safe hai, duplicate leads nahi banengi.
+- **Settings → Team:** naye caller add karo. **Auto-assign** se unassigned leads callers mein baant do.
+- **Leads → ⬇︎** se filter ki hui leads CSV mein export kar sakte ho.
+
+## Claude se baat karna
+Settings → **Claude Connector** → token banao → jo config dikhega wo Claude Desktop mein paste karo.
+Phir Claude se pooch sakte ho:
+- "Is hafte kitni leads ko call kiya aur kitni ko message?"
+- "Aaj mujhe kisko pehle call karna chahiye? Har lead ke liye ek opening line bhi do."
+- "Kaun se ad se sabse achhi leads aa rahi hain?"
+- "Lead 42 ki form answers padh kar batao ki ye serious hai ya nahi."
+- "Lead 42 ko log karo: phone nahi uthaya, kal shaam 5 baje dobara call karna hai."
+
+Claude wahi dekh sakta hai jo tum CRM mein dekh sakte ho. Token kisi ke saath share mat karna.
+
+## Score kya hai?
+0–100 ka number: **Hot ≥ 70, Warm 50–69, Cold < 50**. Ye in cheezon se banta hai: asli website hai ya nahi, business email hai ya nahi,
+form mein problem detail mein likhi hai ya nahi, aur call par kya hua. Lead page par "Score" section mein har point ki wajah likhi hoti hai.
