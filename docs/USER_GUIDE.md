@@ -20,6 +20,14 @@
 - **Settings → Team:** naye caller add karo. **Auto-assign** se unassigned leads callers mein baant do.
 - **Leads → ⬇︎** se filter ki hui leads CSV mein export kar sakte ho.
 
+## Ask AI (CRM ke andar)
+**Ask AI** tab kholo aur Hindi / Hinglish / English mein seedha poochho:
+- "Aaj kis kis ko call karna hai?" · "Kaunse hot leads ko abhi tak call nahi hua?"
+- "Kal kitne leads aaye aur kitno ko call hua?" · "Is hafte team ne kitni calls ki?"
+
+Jawab mein `#123` jaisa number dabao toh wo lead khul jayegi. Ask AI sirf **padh** sakta hai —
+call log karna ya stage badalna lead screen se hi karo. Caller ko sirf apni aur unassigned leads ka jawab milega.
+
 ## Claude se baat karna
 Settings → **Claude Connector** → token banao → jo config dikhega wo Claude Desktop mein paste karo.
 Phir Claude se pooch sakte ho:

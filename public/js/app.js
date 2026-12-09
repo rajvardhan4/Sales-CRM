@@ -1,11 +1,12 @@
 // App shell: session bootstrap, hash router, tab bar (phone) / sidebar (desktop).
-import { api, state, loadMeta, setUnauthorizedHandler, isManager } from './api.js';
+import { api, state, loadMeta, setUnauthorizedHandler, isManager, isAdmin } from './api.js';
 import { h, icon, toast, spinner, avatar } from './ui.js';
 import { loginView, setupView } from './views/auth.js';
 import { homeView } from './views/home.js';
 import { leadsView } from './views/leads.js';
 import { leadView } from './views/lead.js';
 import { reportsView } from './views/reports.js';
+import { askView } from './views/ask.js';
 import { importView } from './views/import.js';
 import { campaignsView } from './views/campaigns.js';
 import { settingsView, usersView, connectorView, passwordView, auditView } from './views/settings.js';
@@ -19,6 +20,7 @@ const routes = [
   [/^\/leads$/, (_m, q) => leadsView({ mode: 'all', q })],
   [/^\/lead\/(\d+)$/, (m) => leadView(Number(m[1]))],
   [/^\/reports$/, (_m, q) => reportsView(q)],
+  [/^\/ask$/, () => askView()],
   [/^\/import$/, () => importView()],
   [/^\/campaigns$/, () => campaignsView()],
   [/^\/settings$/, () => settingsView()],
@@ -33,6 +35,7 @@ const TABS = [
   { key: 'today', label: 'Today', icon: 'today', href: '#/today', match: /^\/today/ },
   { key: 'leads', label: 'Leads', icon: 'people', href: '#/leads', match: /^\/(leads|lead\/)/ },
   { key: 'reports', label: 'Reports', icon: 'chart', href: '#/reports', match: /^\/reports/ },
+  { key: 'ask', label: 'Ask AI', icon: 'sparkles', href: '#/ask', match: /^\/ask/ },
   { key: 'settings', label: 'Settings', icon: 'gear', href: '#/settings', match: /^\/(settings|import|campaigns)/ },
 ];
 
@@ -66,7 +69,9 @@ export function updateNav() {
   const { path } = parseHash();
   const tabbar = shell.querySelector('.tabbar');
   const side = shell.querySelector('.sidebar');
-  tabbar.replaceChildren(...TABS.map((t) => {
+  // Ask AI shows when the server has an API key (admins always see it, to find the setup hint).
+  const tabs = TABS.filter((t) => t.key !== 'ask' || state.meta?.aiEnabled || isAdmin());
+  tabbar.replaceChildren(...tabs.map((t) => {
     const a = h('a', { class: `tab ${t.match.test(path) ? 'active' : ''}`, href: t.href, 'aria-current': t.match.test(path) ? 'page' : null }, icon(t.icon), h('span', {}, t.label));
     if (t.key === 'today' && counts.today > 0) a.append(h('span', { class: 'badge' }, counts.today > 99 ? '99+' : String(counts.today)));
     return a;
@@ -76,7 +81,7 @@ export function updateNav() {
     : [];
   side.replaceChildren(
     h('div', { class: 'brand' }, h('div', { class: 'brand-mark' }, icon('funnel')), h('div', {}, h('div', { class: 'headline' }, 'Sales Pipeline'), h('div', { class: 'footnote secondary' }, 'CRM'))),
-    ...[...TABS.slice(0, 4), ...extra, TABS[4]].map((t) => h('a', { class: `side-link ${t.match.test(path) ? 'active' : ''}`, href: t.href },
+    ...[...tabs.filter((t) => t.key !== 'settings'), ...extra, ...tabs.filter((t) => t.key === 'settings')].map((t) => h('a', { class: `side-link ${t.match.test(path) ? 'active' : ''}`, href: t.href },
       icon(t.icon), h('span', {}, t.label),
       t.key === 'today' && counts.today ? h('span', { class: 'count' }, String(counts.today)) : null)),
     h('div', { class: 'me' }, avatar(state.user?.name), h('div', { class: 'grow' },

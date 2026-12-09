@@ -17,6 +17,7 @@ import {
 import { readSpreadsheet, mapRows, importLeads } from '../services/importer.js';
 import { config } from '../config.js';
 import { isYmd } from '../services/time.js';
+import { askAssistant, askSchema } from '../services/assistant.js';
 
 export const api = express.Router();
 
@@ -104,7 +105,26 @@ api.use(requireAuth);
 api.get('/meta', ah(async (req, res) => {
   const campaigns = await query('SELECT id, name, source, is_active FROM campaigns ORDER BY is_active DESC, name');
   const users = await query("SELECT id, name, role FROM users WHERE is_active = 1 ORDER BY name");
-  res.json({ stages: STAGES, outcomes: OUTCOMES, activityTypes: ACTIVITY_TYPES, roles: ROLES, campaigns, users, appOrigin: config.appOrigin });
+  res.json({ stages: STAGES, outcomes: OUTCOMES, activityTypes: ACTIVITY_TYPES, roles: ROLES, campaigns, users, appOrigin: config.appOrigin, aiEnabled: config.ai.enabled });
+}));
+
+// ---------- Ask AI (read-only assistant, runs as the signed-in user) ----------
+const aiLimiter = rateLimit({
+  windowMs: 60 * 60 * 1000,
+  limit: () => config.ai.questionsPerHour,
+  keyGenerator: (req) => `ai:${req.user.id}`,
+  standardHeaders: 'draft-8',
+  legacyHeaders: false,
+  message: { error: 'You have asked a lot of questions this hour. Please try again later.' },
+});
+
+api.post('/ai/ask', aiLimiter, ah(async (req, res) => {
+  const body = parse(askSchema, req.body);
+  const last = body.messages[body.messages.length - 1].content;
+  const r = await askAssistant(req.user, body.messages);
+  // Log that a question was asked, not its text (it may contain customer details).
+  await audit(req, 'ai_ask', 'user', req.user.id, { chars: last.length, turns: body.messages.length });
+  res.json(r);
 }));
 
 api.post('/auth/password', ah(async (req, res) => {

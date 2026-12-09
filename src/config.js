@@ -37,4 +37,11 @@ export const config = {
   },
   // Default country code used to normalise 10-digit phone numbers.
   defaultCountryCode: process.env.DEFAULT_COUNTRY_CODE || '91',
+  // In-app "Ask AI" assistant (Claude API). Off unless ANTHROPIC_API_KEY is set.
+  ai: {
+    enabled: Boolean(process.env.ANTHROPIC_API_KEY),
+    model: process.env.AI_MODEL || 'claude-opus-5-5',
+    effort: ['low', 'medium', 'high', 'xhigh', 'max'].includes(process.env.AI_EFFORT) ? process.env.AI_EFFORT : 'low',
+    questionsPerHour: Number(process.env.AI_QUESTIONS_PER_HOUR || 30),
+  },
 };

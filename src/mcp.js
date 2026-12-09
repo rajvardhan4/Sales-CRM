@@ -5,34 +5,14 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { z } from 'zod';
-import { query, one } from './db.js';
 import { userFromBearer, audit } from './security.js';
 import { STAGES, OUTCOMES, ACTIVITY_TYPES } from './constants.js';
-import {
-  listLeads, getLead, logActivity, updateLead, pipelineSummary, teamActivity, campaignReport, leadsPerDay, HttpError,
-} from './services/leads.js';
-import { localDate, isYmd } from './services/time.js';
+import { logActivity, updateLead, HttpError } from './services/leads.js';
+import { localDate } from './services/time.js';
+import { READ_TOOLS, resolveOwner } from './services/crm-tools.js';
 
-const ymd = z.string().refine(isYmd, 'Use YYYY-MM-DD').describe('Date in YYYY-MM-DD (India time)');
 const ok = (data) => ({ content: [{ type: 'text', text: JSON.stringify(data, null, 2) }] });
 const fail = (msg) => ({ content: [{ type: 'text', text: `Error: ${msg}` }], isError: true });
-
-function compactLead(l) {
-  return {
-    id: l.id, name: l.full_name, phone: l.phone, email: l.email, website: l.website, campaign: l.campaign_name,
-    stage: l.stage, score: l.score, score_label: l.score_label, owner: l.owner_name, calls: l.call_count,
-    messages: l.message_count, last_outcome: l.last_outcome, last_contacted_at: l.last_contacted_at,
-    next_followup_at: l.next_followup_at, lead_date: l.lead_created_at, ad: l.ad_name, platform: l.platform,
-  };
-}
-
-async function resolveOwner(emailOrMe, user) {
-  if (!emailOrMe) return undefined;
-  if (emailOrMe === 'me') return user.id;
-  const u = await one('SELECT id FROM users WHERE email = ? AND is_active = 1', [emailOrMe.toLowerCase()]);
-  if (!u) throw new HttpError(400, `No active user with email ${emailOrMe}`);
-  return u.id;
-}
 
 function buildServer(user, req) {
   const server = new McpServer(
@@ -57,113 +37,15 @@ function buildServer(user, req) {
     }
   };
 
-  server.registerTool('list_campaigns', {
-    title: 'List campaigns',
-    description: 'All campaigns (lead sources) with lead counts. Use the id to filter other tools.',
-    inputSchema: {},
-    annotations: { readOnlyHint: true },
-  }, wrap(async () => {
-    const rows = await query(
-      `SELECT c.id, c.name, c.source, c.is_active, COUNT(l.id) AS leads, MIN(l.lead_created_at) AS first_lead, MAX(l.lead_created_at) AS last_lead
-       FROM campaigns c LEFT JOIN leads l ON l.campaign_id = c.id GROUP BY c.id ORDER BY c.created_at DESC`,
-    );
-    return rows.map((r) => ({ ...r, leads: Number(r.leads), is_active: Boolean(r.is_active) }));
-  }));
-
-  server.registerTool('pipeline_summary', {
-    title: 'Pipeline summary',
-    description: 'Headline numbers: total leads, how many were called / messaged / not touched yet, hot leads, follow-ups due, count per stage and conversion. Optional filters by campaign and lead date range.',
-    inputSchema: {
-      campaign_id: z.number().int().positive().optional(),
-      from: ymd.optional(),
-      to: ymd.optional(),
-    },
-    annotations: { readOnlyHint: true },
-  }, wrap(async (a) => pipelineSummary(user, a)));
-
-  server.registerTool('search_leads', {
-    title: 'Search / filter leads',
-    description: 'Find leads by text (name, phone, email, website) and filters. view=followups gives leads due for follow-up today or overdue; view=untouched gives leads nobody has contacted; view=hot gives open hot leads.',
-    inputSchema: {
-      query: z.string().max(100).optional().describe('Name, phone digits, email or website'),
-      stage: z.enum(['open', ...STAGES.map((s) => s.key)]).optional(),
-      campaign_id: z.number().int().positive().optional(),
-      score_label: z.enum(['hot', 'warm', 'cold']).optional(),
-      view: z.enum(['followups', 'untouched', 'hot']).optional(),
-      owner: z.string().max(190).optional().describe('"me", "unassigned" or a user email'),
-      from: ymd.optional().describe('Lead created on/after'),
-      to: ymd.optional().describe('Lead created on/before'),
-      sort: z.enum(['recent', 'oldest', 'score', 'followup', 'contacted']).optional(),
-      limit: z.number().int().min(1).max(100).default(25),
-      offset: z.number().int().min(0).default(0),
-    },
-    annotations: { readOnlyHint: true },
-  }, wrap(async (a) => {
-    let owner = a.owner;
-    if (owner && owner !== 'me' && owner !== 'unassigned') owner = String(await resolveOwner(owner, user));
-    const r = await listLeads(user, { ...a, q: a.query, owner });
-    return { total: r.total, returned: r.leads.length, offset: r.offset, leads: r.leads.map(compactLead) };
-  }));
-
-  server.registerTool('get_lead', {
-    title: 'Get lead details',
-    description: 'Full profile of one lead: contact info, every form answer, score with reasons, owner, and the complete call/message history with notes.',
-    inputSchema: { lead_id: z.number().int().positive() },
-    annotations: { readOnlyHint: true },
-  }, wrap(async ({ lead_id }) => {
-    const l = await getLead(user, lead_id);
-    return {
-      ...compactLead(l),
-      company: l.company, adset: l.adset_name, source_campaign: l.source_campaign, form: l.form_name,
-      answers: l.answers, score_reasons: l.score_reasons, possible_duplicates: l.duplicates,
-      history: l.activities.map((x) => ({ at: x.created_at, by: x.user_name, type: x.type, outcome: x.outcome, notes: x.notes, change: x.meta, via: x.via })),
-    };
-  }));
-
-  server.registerTool('followups_due', {
-    title: "Today's call list",
-    description: 'Leads whose follow-up is due today or overdue (oldest first), then — if include_untouched — the best uncontacted leads. Use this to plan a telecaller\'s day.',
-    inputSchema: {
-      owner: z.string().max(190).optional().describe('"me" or a user email; default = everyone you can see'),
-      include_untouched: z.boolean().default(true),
-      limit: z.number().int().min(1).max(100).default(30),
-    },
-    annotations: { readOnlyHint: true },
-  }, wrap(async (a) => {
-    const owner = a.owner ? String(await resolveOwner(a.owner, user)) : undefined;
-    const due = await listLeads(user, { view: 'followups', owner, limit: a.limit });
-    const out = { today: localDate(), followups_due: due.total, followups: due.leads.map(compactLead) };
-    if (a.include_untouched) {
-      const fresh = await listLeads(user, { view: 'untouched', owner, limit: Math.max(a.limit - due.leads.length, 5) });
-      out.untouched_total = fresh.total;
-      out.best_untouched = fresh.leads.map(compactLead);
-    }
-    return out;
-  }));
-
-  server.registerTool('team_activity', {
-    title: 'Team activity',
-    description: 'Calls, messages, connects, interested and meetings per telecaller for a date range (default today).',
-    inputSchema: { from: ymd.optional(), to: ymd.optional() },
-    annotations: { readOnlyHint: true },
-  }, wrap(async (a) => ({ from: a.from || localDate(), to: a.to || a.from || localDate(), team: await teamActivity(user, a) })));
-
-  server.registerTool('campaign_report', {
-    title: 'Campaign / ad quality report',
-    description: 'Lead quality grouped by ad, ad set, platform, source campaign or CRM campaign: leads, average score, hot, contacted, qualified, meetings, won, junk. Shows which ads bring leads that actually convert.',
-    inputSchema: {
-      campaign_id: z.number().int().positive().optional(),
-      group_by: z.enum(['ad_name', 'adset_name', 'platform', 'source_campaign', 'campaign']).default('ad_name'),
-    },
-    annotations: { readOnlyHint: true },
-  }, wrap(async (a) => campaignReport(user, a)));
-
-  server.registerTool('leads_per_day', {
-    title: 'Leads per day',
-    description: 'Number of new leads per day for the last N days.',
-    inputSchema: { days: z.number().int().min(1).max(180).default(30), campaign_id: z.number().int().positive().optional() },
-    annotations: { readOnlyHint: true },
-  }, wrap(async (a) => leadsPerDay(user, a)));
+  // Read-only tools (shared with the in-app assistant).
+  for (const t of READ_TOOLS) {
+    server.registerTool(t.name, {
+      title: t.title,
+      description: t.description,
+      inputSchema: t.shape,
+      annotations: { readOnlyHint: true },
+    }, wrap(async (args) => t.run(user, args)));
+  }
 
   server.registerTool('log_activity', {
     title: 'Log a call / message / note',

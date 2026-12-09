@@ -30,6 +30,7 @@ Hostinger panel labels change from time to time — if a button is named slightl
    DB_PASSWORD=********
    DB_NAME=u123456789_crm
    SETUP_TOKEN=<32 random characters>         # only for first admin, remove afterwards
+   ANTHROPIC_API_KEY=<key>                    # optional: turns on the in-app "Ask AI" chat
    ```
    Do **not** set `PORT` unless Hostinger asks — it provides one.
 5. Attach a (sub)domain, e.g. `crm.yourdomain.com`, and make sure **SSL is active** (hPanel → Security → SSL).

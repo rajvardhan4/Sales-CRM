@@ -79,6 +79,8 @@ src/constants.js           Stages, outcomes, activity types, score labels, auto 
 src/security.js            Login (bcrypt + lockout), sessions (hashed), CSRF, roles, API tokens (hashed), audit log
 src/routes/api.js          REST API for the web app (auth, setup, dashboard, leads, import, campaigns, users, tokens, audit)
 src/mcp.js                 MCP server: 10 tools + 2 prompts, runs as the token's user
+src/services/crm-tools.js  The 8 READ-ONLY tools, shared by MCP and Ask AI (one definition, same scoping)
+src/services/assistant.js  In-app "Ask AI": Claude API tool runner over the read-only tools, as the signed-in user
 src/services/leads.js      ALL lead/pipeline logic + role scoping (shared by API and MCP)
 src/services/importer.js   CSV/XLSX → leads: column aliasing, Meta prefix cleanup, answers JSON, dedupe, scoring
 src/services/xlsx.js       Safe in-memory .xlsx reader (zip-bomb guard)
@@ -89,7 +91,7 @@ public/css/app.css         iOS-style design system (light + dark, blur materials
 public/js/app.js           Boot, router, tab bar / sidebar
 public/js/api.js           fetch wrapper (CSRF header), app state
 public/js/ui.js            Safe DOM builder h(), icons, sheets, toasts, formatters
-public/js/views/*.js       Screens: auth, home, leads, lead, reports, import, campaigns, settings, components, frame
+public/js/views/*.js       Screens: auth, home, leads, lead, reports, ask (Ask AI chat), import, campaigns, settings, components, frame
 scripts/                   migrate, create-admin, import-file (CLI), smoke-test (43 end-to-end checks vs a running server)
 docs/USER_GUIDE.md         Hinglish guide for telecallers/managers (share with the team)
 tests/core.test.js         Unit tests for importer, scoring, pipeline rules, xlsx reader, timezones
@@ -120,6 +122,15 @@ docs/DEPLOY_HOSTINGER.md   Step-by-step deployment
 ### MCP tools (`src/mcp.js`)
 `list_campaigns`, `pipeline_summary`, `search_leads`, `get_lead`, `followups_due`, `team_activity`, `campaign_report`,
 `leads_per_day`, `log_activity`, `update_lead`. Prompts: `daily_call_plan`, `weekly_report`.
+The 8 read tools live in `src/services/crm-tools.js`; the 2 write tools stay in `src/mcp.js`.
+
+### Ask AI (`src/services/assistant.js`, `public/js/views/ask.js`)
+- Chat tab in the app (phone + desktop). `POST /api/ai/ask` with the last ≤20 turns; the server runs the Claude API
+  tool runner (`claude-opus-5-5`, effort `low` by default, max 8 tool rounds) over the **read-only** tools as the
+  signed-in user, so callers only get their own + unassigned leads. It cannot write (form answers are untrusted text).
+- Off unless `ANTHROPIC_API_KEY` is set (`/api/meta` → `aiEnabled`; tab hidden for non-admins when off).
+- Env: `ANTHROPIC_API_KEY`, optional `AI_MODEL`, `AI_EFFORT`, `AI_QUESTIONS_PER_HOUR` (default 30 per user).
+- Server-side refusal fallback is on (`fallbacks: "default"`). Chat history is kept only in page memory.
 
 ---
 
@@ -160,6 +171,9 @@ Deployment: **see `docs/DEPLOY_HOSTINGER.md`.**
 - Uploads: memory only, 8 MB, extension allow-list, zip-bomb guard, max 20k rows.
 - HTTPS redirect + HSTS in production; `noindex` + `robots.txt Disallow`.
 - Audit log of logins, failed logins, imports, exports, user/token changes, Claude writes (Settings → Security Log).
+- Ask AI: read-only tools only, runs as the signed-in user (same `scope()`), per-user limit (30/hour), zod-validated
+  input (≤20 turns, ≤4000 chars each), audit logs only that a question was asked (not its text), API key only in env,
+  chat never stored in the browser's storage.
 - First admin: CLI `npm run create-admin`, or browser setup that works **only** while no users exist **and** `SETUP_TOKEN` (16+ chars) is set.
 
 ---
@@ -180,6 +194,10 @@ Done:
       scoping, all 10 MCP tools + prompts, token revoke, user disable, CSV export, logout.
 - [x] Real sheet imported locally: 188 leads (38 empty rows skipped, 2 duplicates flagged) → 53 hot / 112 warm / 23 cold.
 - [x] UI checked in browser at 375px (iPhone) and 1280px: Home, Leads, Lead detail, Log Activity sheet, Today, Reports, Claude Connector.
+
+- [x] **Ask AI chat** inside the app (2026-12-09): guards tested (no key → 503, bad input → 400, no CSRF → 403,
+      signed out → 401); all 8 read tools run as admin and caller; chat UI tested at 375px with stubbed answers.
+      **Not yet tested against the real Claude API** — needs `ANTHROPIC_API_KEY` in `.env` / hPanel.
 
 Next (in priority order):
 1. Deploy to Hostinger (follow `docs/DEPLOY_HOSTINGER.md`), create admin, import the 3 tabs, add telecallers.
@@ -249,3 +267,6 @@ My task for you now: <DESCRIBE THE TASK HERE>
   Roles documented by who uses them; role permissions verified end-to-end.
 - **2026-12-09** — Fixed iOS toggle switch inside form rows (label width rule stretched it, knob did not slide);
   added a visible "Add Team Member" button on Team for admins. Deploy bundle: `npm run bundle` → `deploy/sales-crm.zip`.
+- **2026-12-09** — **Ask AI** chat tab: `src/services/assistant.js` (Claude API tool runner, `@anthropic-ai/sdk`),
+  `POST /api/ai/ask`, `public/js/views/ask.js`. Read tools moved to `src/services/crm-tools.js` and shared with MCP
+  (MCP behaviour unchanged; smoke test 43/43). New env `ANTHROPIC_API_KEY` (+ optional `AI_*`).
