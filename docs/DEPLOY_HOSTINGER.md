@@ -31,6 +31,7 @@ Hostinger panel labels change from time to time — if a button is named slightl
    DB_NAME=u123456789_crm
    SETUP_TOKEN=<32 random characters>         # only for first admin, remove afterwards
    ANTHROPIC_API_KEY=<key>                    # optional: turns on the in-app "Ask AI" chat
+   RECORDINGS_DIR=/home/<user>/crm-recordings  # call recordings, OUTSIDE the app folder so redeploys keep them
    ```
    Do **not** set `PORT` unless Hostinger asks — it provides one.
 5. Attach a (sub)domain, e.g. `crm.yourdomain.com`, and make sure **SSL is active** (hPanel → Security → SSL).
@@ -74,6 +75,14 @@ server {
   }
 }
 ```
+
+## Call recordings (transcription worker)
+The website stores recordings; speech-to-text runs on **your own always-on PC or a VPS** with `worker/transcribe.py`
+(free Whisper, no API key). Hostinger web hosting cannot run it.
+1. CRM → Settings → **Call Recording Setup**: add the company calling number(s), then **Create Worker Key**.
+2. On the PC/VPS follow `worker/README.md` (install Python, `pip install -r requirements.txt`, paste the key in `worker/.env`).
+3. `ANTHROPIC_API_KEY` must be set for the AI verdict (transcripts work without it).
+4. Hostinger may cap upload size; recordings are usually 1–10 MB, which is fine.
 
 ## Connect Claude
 1. CRM → Settings → **Claude Connector** → **Create Access Token** (each person creates their own).

@@ -1,0 +1,30 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+process.env.DB_USER ||= 'test';
+process.env.DB_NAME ||= 'test';
+const { parseRecordingName } = await import('../src/services/calls.js');
+
+const ist = (s) => new Date(`${s}+05:30`).toISOString();
+
+test('reads number and time from common Android recording names', () => {
+  const cases = [
+    ['+919876543210_20261209143210.m4a', '+919876543210', '2026-12-09T14:32:10'],
+    ['Call recording 98765 43210_261209_143210.m4a', '98765 43210', '2026-12-09T14:32:10'],
+    ['Rahul(09876543210)_20261209143210.mp3', '09876543210', '2026-12-09T14:32:10'],
+    ['Call with +91 98765-43210 2026-12-09 14-32-10.amr', '+91 98765-43210', '2026-12-09T14:32:10'],
+  ];
+  for (const [name, phone, at] of cases) {
+    const r = parseRecordingName(name);
+    assert.equal(r.phone, phone, name);
+    assert.equal(r.calledAt.toISOString(), ist(at), name);
+  }
+});
+
+test('skips the company own number and names without a number', () => {
+  const r = parseRecordingName('+919000000001_to_9876543210_20261209143210.m4a', ['+919000000001']);
+  assert.equal(r.phone, '9876543210');
+  const n = parseRecordingName('Rahul Sharma_20261209143210.m4a');
+  assert.equal(n.phone, null);
+  assert.ok(n.calledAt);
+  assert.deepEqual(parseRecordingName('voice note.ogg'), { phone: null, calledAt: null });
+});

@@ -23,8 +23,10 @@ export async function settingsView() {
   if (isManager()) {
     f.content.append(section('Manage', list(
       linkRow('#/import', 'upload', 'bg-green', 'Import Leads'),
+      linkRow('#/calls', 'waveform', 'bg-pink', 'Call Recordings'),
       linkRow('#/campaigns', 'megaphone', 'bg-blue', 'Campaigns'),
       linkRow('#/settings/users', 'people', 'bg-orange', isAdmin() ? 'Team & Access' : 'Team'),
+      isAdmin() ? linkRow('#/settings/calls', 'phone', 'bg-teal', 'Call Recording Setup') : null,
       isAdmin() ? linkRow('#/settings/audit', 'shield', 'bg-indigo', 'Security Log') : null,
     )));
   }

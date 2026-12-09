@@ -742,3 +742,15 @@ table.t th:first-child, table.t td:first-child { text-align: left; max-width: 26
 .ai-send svg { width: 20px; height: 20px; }
 .ai-send:disabled { opacity: 0.4; cursor: default; }
 @media (min-width: 900px) { .ai-composer { bottom: 16px; } }
+
+/* ---------- call recordings ---------- */
+.chip.v-hot { background: color-mix(in srgb, var(--red) 15%, transparent); color: var(--red); }
+.chip.v-follow { background: color-mix(in srgb, var(--orange) 16%, transparent); color: var(--orange); }
+.chip.v-no { background: color-mix(in srgb, var(--indigo) 13%, transparent); color: var(--indigo); }
+.chip.v-gray { background: var(--fill); color: var(--label-2); }
+.rec-audio { width: 100%; display: block; }
+.rec-summary { font-size: 17px; line-height: 1.4; white-space: pre-wrap; }
+.rec-list { margin: 4px 0 0; padding-left: 20px; line-height: 1.45; }
+.rec-list li + li { margin-top: 4px; }
+.rec-transcript { white-space: pre-wrap; font-size: 15px; line-height: 1.5; max-height: 60vh; overflow-y: auto; overflow-wrap: anywhere; }
+.row-title.link { color: var(--blue); }

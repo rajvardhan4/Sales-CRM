@@ -37,6 +37,9 @@ export const config = {
   },
   // Default country code used to normalise 10-digit phone numbers.
   defaultCountryCode: process.env.DEFAULT_COUNTRY_CODE || '91',
+  // Where uploaded call recordings are stored (outside the public folder). On Hostinger, point this
+  // outside the app folder so redeploys do not delete it.
+  recordingsDir: process.env.RECORDINGS_DIR || 'data/recordings',
   // In-app "Ask AI" assistant (Claude API). Off unless ANTHROPIC_API_KEY is set.
   ai: {
     enabled: Boolean(process.env.ANTHROPIC_API_KEY),

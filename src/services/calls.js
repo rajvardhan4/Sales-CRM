@@ -1,0 +1,325 @@
+// Call recordings: upload → match to a lead by phone number → transcribe (our own Whisper worker,
+// see worker/) → AI verdict (call-analysis.js) → logged on the lead's history.
+// Audio files live on disk in RECORDINGS_DIR (never in the public folder); only the DB row is shared.
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { query, one, rawQuery, pool } from '../db.js';
+import { config } from '../config.js';
+import { normalizePhone } from './importer.js';
+import { HttpError } from './leads.js';
+import { sha256, randomToken } from '../security.js';
+
+export const AUDIO_TYPES = {
+  '.mp3': 'audio/mpeg', '.m4a': 'audio/mp4', '.mp4': 'audio/mp4', '.aac': 'audio/aac', '.wav': 'audio/wav',
+  '.amr': 'audio/amr', '.awb': 'audio/amr-wb', '.ogg': 'audio/ogg', '.opus': 'audio/ogg', '.oga': 'audio/ogg',
+  '.3gp': 'audio/3gpp', '.3gpp': 'audio/3gpp', '.flac': 'audio/flac', '.webm': 'audio/webm',
+};
+export const MAX_AUDIO_BYTES = 60 * 1024 * 1024;
+export const RECORDINGS_DIR = path.resolve(config.recordingsDir);
+fs.mkdirSync(RECORDINGS_DIR, { recursive: true });
+
+export const VERDICTS = ['hot', 'follow_up', 'not_interested', 'no_answer', 'wrong_number', 'unclear'];
+const STALE_CLAIM_MIN = 30;
+const MAX_ATTEMPTS = 3;
+
+// ---------------- settings (admin) ----------------
+const DEFAULT_SETTINGS = { numbers: [], keep_audio_days: 30 };
+
+async function getSetting(k, fallback = null) {
+  const row = await one('SELECT v FROM app_settings WHERE k = ?', [k]);
+  if (!row || row.v == null) return fallback;
+  return typeof row.v === 'string' ? JSON.parse(row.v) : row.v;
+}
+async function setSetting(k, v) {
+  await query('INSERT INTO app_settings (k, v) VALUES (?, ?) ON DUPLICATE KEY UPDATE v = VALUES(v)', [k, JSON.stringify(v)]);
+}
+
+export async function getCallSettings() {
+  const s = { ...DEFAULT_SETTINGS, ...(await getSetting('calls', {})) };
+  const key = await getSetting('worker_key', null);
+  const seen = await getSetting('worker_seen', null);
+  const counts = await query('SELECT status, COUNT(*) AS n FROM call_recordings GROUP BY status');
+  return {
+    numbers: s.numbers,
+    keep_audio_days: s.keep_audio_days,
+    worker_key: key ? { prefix: key.prefix, created_at: key.created_at } : null,
+    worker_last_seen: seen?.at || null,
+    worker_info: seen?.info || null,
+    ai_enabled: config.ai.enabled,
+    queue: Object.fromEntries(counts.map((c) => [c.status, Number(c.n)])),
+  };
+}
+
+export async function saveCallSettings(input) {
+  const numbers = [];
+  for (const n of input.numbers) {
+    const { normalized } = normalizePhone(n.number);
+    if (!normalized) throw new HttpError(400, `"${n.number}" is not a valid phone number.`);
+    if (!numbers.some((x) => x.number === normalized)) numbers.push({ number: normalized, label: n.label || '' });
+  }
+  const cur = { ...DEFAULT_SETTINGS, ...(await getSetting('calls', {})) };
+  await setSetting('calls', { ...cur, numbers, keep_audio_days: input.keep_audio_days });
+  return getCallSettings();
+}
+
+/** New key for the transcription worker. Only the hash is stored; the key is shown once. */
+export async function rotateWorkerKey(userId) {
+  const raw = `crmw_${randomToken(32)}`;
+  await setSetting('worker_key', { hash: sha256(raw), prefix: raw.slice(0, 10), created_at: new Date().toISOString(), created_by: userId });
+  return raw;
+}
+
+export async function verifyWorkerKey(req) {
+  const m = /^Bearer\s+(crmw_[A-Za-z0-9_-]{20,100})$/.exec(req.get('authorization') || '');
+  if (!m) return false;
+  const key = await getSetting('worker_key', null);
+  if (!key?.hash) return false;
+  const a = Buffer.from(sha256(m[1]), 'hex');
+  const b = Buffer.from(key.hash, 'hex');
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
+let lastSeenWrite = 0;
+export async function markWorkerSeen(info) {
+  if (Date.now() - lastSeenWrite < 60_000) return;
+  lastSeenWrite = Date.now();
+  await setSetting('worker_seen', { at: new Date().toISOString(), info: info ? String(info).slice(0, 120) : null });
+}
+
+// ---------------- file name parsing ----------------
+// Android call recorders put the number and/or the time in the file name, e.g.
+//   "+919876543210_20261209143210.m4a", "Call recording 98765 43210_261209_143210.m4a",
+//   "Rahul(09876543210)_20261209143210.mp3", "Call with +91 98765-43210 2026-12-09 14-32-10.amr"
+const DATE_PATTERNS = [
+  // 2026-12-09 14-32-10 / 20261209143210 / 20261209_143210
+  /(?<!\d)(20\d{2})[-_.]?(\d{2})[-_.]?(\d{2})[ _T-]?(\d{2})[-_.:]?(\d{2})[-_.:]?(\d{2})(?!\d)/,
+  // 261209_143210 (Samsung)
+  /(?<!\d)(\d{2})(\d{2})(\d{2})[_-](\d{2})(\d{2})(\d{2})(?!\d)/,
+  // 2026-12-09 (date only)
+  /(?<!\d)(20\d{2})[-_.](\d{2})[-_.](\d{2})(?!\d)/,
+];
+
+function validDateParts(y, mo, d, h = 0, mi = 0, s = 0) {
+  return mo >= 1 && mo <= 12 && d >= 1 && d <= 31 && h < 24 && mi < 60 && s < 60 && y >= 2015 && y <= 2100;
+}
+
+/** Local phone time (assumed India, +05:30) → Date. */
+function istDate(y, mo, d, h = 0, mi = 0, s = 0) {
+  const p = (n) => String(n).padStart(2, '0');
+  return new Date(`${y}-${p(mo)}-${p(d)}T${p(h)}:${p(mi)}:${p(s)}+05:30`);
+}
+
+export function parseRecordingName(fileName, ownNumbers = []) {
+  let rest = String(fileName || '').replace(/\.[A-Za-z0-9]{1,5}$/, '');
+  let calledAt = null;
+  for (const re of DATE_PATTERNS) {
+    const m = re.exec(rest);
+    if (!m) continue;
+    let [y, mo, d, h = '0', mi = '0', s = '0'] = m.slice(1);
+    if (y.length === 2) y = `20${y}`;
+    const nums = [y, mo, d, h, mi, s].map(Number);
+    if (!validDateParts(...nums)) continue;
+    calledAt = istDate(...nums);
+    rest = rest.slice(0, m.index) + ' ' + rest.slice(m.index + m[0].length);
+    break;
+  }
+  let phone = null;
+  const phoneRe = /(?<![\d+])\+?\d(?:[\s-]?\d){9,12}(?!\d)/g;
+  for (const m of rest.matchAll(phoneRe)) {
+    const { normalized } = normalizePhone(m[0]);
+    if (normalized && !ownNumbers.includes(normalized)) {
+      phone = m[0].trim();
+      break;
+    }
+  }
+  return { phone, calledAt };
+}
+
+// ---------------- matching ----------------
+export async function findLeadByPhone(normalized) {
+  if (!normalized) return { lead: null, count: 0 };
+  const rows = await query(
+    `SELECT id, full_name, duplicate_of FROM leads WHERE phone_normalized = ?
+     ORDER BY (duplicate_of IS NULL) DESC, id ASC LIMIT 5`,
+    [normalized],
+  );
+  return { lead: rows[0] || null, count: rows.length };
+}
+
+// ---------------- create ----------------
+function hashFile(file) {
+  return new Promise((resolve, reject) => {
+    const h = crypto.createHash('sha256');
+    fs.createReadStream(file).on('data', (c) => h.update(c)).on('end', () => resolve(h.digest('hex'))).on('error', reject);
+  });
+}
+
+const safeName = (n) => String(n || 'recording').replace(/[\u0000-\u001f<>"\\|?*]/g, '').slice(0, 200) || 'recording';
+
+/**
+ * files: multer disk files. opts: { phone?, test?, company_number?, modified?: number[] (ms, same order) }
+ * Returns one result per file: created / duplicate / error.
+ */
+export async function createRecordings(user, files, opts = {}) {
+  const settings = { ...DEFAULT_SETTINGS, ...(await getSetting('calls', {})) };
+  const own = settings.numbers.map((n) => n.number);
+  const company = opts.company_number || own[0] || null;
+  const out = [];
+  for (let i = 0; i < files.length; i++) {
+    const f = files[i];
+    const name = safeName(f.originalname);
+    try {
+      const hash = await hashFile(f.path);
+      const dup = await one('SELECT id FROM call_recordings WHERE content_hash = ?', [hash]);
+      if (dup) {
+        fs.rmSync(f.path, { force: true });
+        out.push({ file: name, status: 'duplicate', id: dup.id });
+        continue;
+      }
+      const parsed = parseRecordingName(name, own);
+      const rawPhone = opts.phone || parsed.phone;
+      const { phone, normalized } = rawPhone ? normalizePhone(rawPhone) : { phone: null, normalized: null };
+      const modified = Number(opts.modified?.[i]);
+      const calledAt = parsed.calledAt || (Number.isFinite(modified) && modified > 0 ? new Date(modified) : null);
+      const { lead, count } = await findLeadByPhone(normalized);
+      const ext = path.extname(f.path).toLowerCase();
+      const r = await query(
+        `INSERT INTO call_recordings (lead_id, uploaded_by, company_number, phone, phone_normalized, match_status, called_at,
+          file_name, content_hash, storage_key, mime, size_bytes, is_test)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [lead?.id ?? null, user.id, company, phone, normalized, lead ? (count > 1 ? 'multiple' : 'matched') : 'unmatched',
+          calledAt, name, hash, path.basename(f.path), AUDIO_TYPES[ext] || 'application/octet-stream', f.size, opts.test ? 1 : 0],
+      );
+      out.push({ file: name, status: 'created', id: r.insertId, phone: normalized, lead: lead ? { id: lead.id, name: lead.full_name } : null });
+    } catch (e) {
+      fs.rmSync(f.path, { force: true });
+      console.error('recording upload failed', e);
+      out.push({ file: name, status: 'error', error: 'Could not save this file.' });
+    }
+  }
+  return out;
+}
+
+// ---------------- read ----------------
+const LIST_COLS = `r.id, r.lead_id, r.phone, r.phone_normalized, r.match_status, r.called_at, r.duration_sec, r.file_name,
+  r.status, r.verdict, r.is_test, r.error, r.created_at, r.processed_at, r.audio_deleted_at,
+  JSON_UNQUOTE(JSON_EXTRACT(r.analysis, '$.summary')) AS summary, l.full_name AS lead_name, u.name AS uploaded_by_name`;
+
+export async function listRecordings({ filter = 'all', lead_id, limit = 50, offset = 0 } = {}) {
+  const where = [];
+  const params = [];
+  if (filter === 'unmatched') where.push("r.lead_id IS NULL AND r.is_test = 0");
+  if (filter === 'failed') where.push("r.status = 'failed'");
+  if (filter === 'pending') where.push("r.status IN ('pending','transcribing','transcribed')");
+  if (filter === 'hot') where.push("r.verdict = 'hot'");
+  if (lead_id) { where.push('r.lead_id = ?'); params.push(lead_id); }
+  const w = where.length ? `WHERE ${where.join(' AND ')}` : '';
+  const [rows, total] = await Promise.all([
+    rawQuery(`SELECT ${LIST_COLS} FROM call_recordings r LEFT JOIN leads l ON l.id = r.lead_id LEFT JOIN users u ON u.id = r.uploaded_by
+      ${w} ORDER BY COALESCE(r.called_at, r.created_at) DESC, r.id DESC LIMIT ? OFFSET ?`, [...params, limit, offset]),
+    rawQuery(`SELECT COUNT(*) AS n FROM call_recordings r ${w}`, params),
+  ]);
+  return { total: Number(total[0].n), recordings: rows.map((x) => ({ ...x, is_test: Boolean(x.is_test) })) };
+}
+
+export async function getRecording(id) {
+  const r = await one(
+    `SELECT r.*, l.full_name AS lead_name, l.phone AS lead_phone, u.name AS uploaded_by_name
+     FROM call_recordings r LEFT JOIN leads l ON l.id = r.lead_id LEFT JOIN users u ON u.id = r.uploaded_by WHERE r.id = ?`,
+    [id],
+  );
+  if (!r) throw new HttpError(404, 'Recording not found.');
+  delete r.content_hash;
+  delete r.storage_key;
+  return { ...r, is_test: Boolean(r.is_test), analysis: typeof r.analysis === 'string' ? JSON.parse(r.analysis) : r.analysis };
+}
+
+/** Absolute path of a recording's audio, or throws 404/410. onlyClaimed: the worker may only fetch what it claimed. */
+export async function audioPath(id, { onlyClaimed = false } = {}) {
+  const r = await one('SELECT storage_key, mime, file_name, audio_deleted_at, status FROM call_recordings WHERE id = ?', [id]);
+  if (!r || (onlyClaimed && r.status !== 'transcribing')) throw new HttpError(404, 'Recording not found.');
+  if (r.audio_deleted_at || !r.storage_key) throw new HttpError(410, 'The audio was deleted (only the transcript is kept).');
+  const file = path.join(RECORDINGS_DIR, path.basename(r.storage_key));
+  if (!fs.existsSync(file)) throw new HttpError(410, 'The audio file is missing on the server.');
+  return { file, mime: r.mime, name: r.file_name };
+}
+
+// ---------------- manual fixes ----------------
+export async function assignLead(id, leadId) {
+  const lead = await one('SELECT id FROM leads WHERE id = ?', [leadId]);
+  if (!lead) throw new HttpError(404, 'Lead not found.');
+  const r = await one('SELECT id, activity_id FROM call_recordings WHERE id = ?', [id]);
+  if (!r) throw new HttpError(404, 'Recording not found.');
+  if (r.activity_id) throw new HttpError(409, 'This recording is already logged on a lead.');
+  await query("UPDATE call_recordings SET lead_id = ?, match_status = 'manual' WHERE id = ?", [leadId, id]);
+}
+
+/** Re-run whatever is left: transcription if no transcript yet, otherwise the AI step. */
+export async function retryRecording(id) {
+  const r = await one('SELECT id, transcript, audio_deleted_at FROM call_recordings WHERE id = ?', [id]);
+  if (!r) throw new HttpError(404, 'Recording not found.');
+  if (r.transcript == null) {
+    if (r.audio_deleted_at) throw new HttpError(410, 'The audio was deleted, so it cannot be transcribed again.');
+    await query("UPDATE call_recordings SET status = 'pending', attempts = 0, error = NULL WHERE id = ?", [id]);
+    return 'pending';
+  }
+  await query("UPDATE call_recordings SET status = 'transcribed', error = NULL WHERE id = ?", [id]);
+  return 'transcribed';
+}
+
+export async function deleteRecording(id) {
+  const r = await one('SELECT storage_key FROM call_recordings WHERE id = ?', [id]);
+  if (!r) throw new HttpError(404, 'Recording not found.');
+  if (r.storage_key) fs.rmSync(path.join(RECORDINGS_DIR, path.basename(r.storage_key)), { force: true });
+  await query('DELETE FROM call_recordings WHERE id = ?', [id]);
+}
+
+// ---------------- worker queue ----------------
+/** Atomically claim the oldest recording waiting for a transcript. */
+export async function claimNext() {
+  const [res] = await pool.query(
+    `UPDATE call_recordings SET status = 'transcribing', claimed_at = UTC_TIMESTAMP(), attempts = attempts + 1, id = LAST_INSERT_ID(id)
+     WHERE storage_key IS NOT NULL AND audio_deleted_at IS NULL AND attempts < ?
+       AND (status = 'pending' OR (status = 'transcribing' AND claimed_at < UTC_TIMESTAMP() - INTERVAL ? MINUTE))
+     ORDER BY id LIMIT 1`,
+    [MAX_ATTEMPTS, STALE_CLAIM_MIN],
+  );
+  if (!res.affectedRows) return null;
+  return one('SELECT id, file_name, mime, size_bytes, attempts FROM call_recordings WHERE id = ?', [res.insertId]);
+}
+
+export async function saveTranscript(id, { text, language, duration_sec }) {
+  const r = await one("SELECT id, status FROM call_recordings WHERE id = ?", [id]);
+  if (!r) throw new HttpError(404, 'Recording not found.');
+  if (r.status !== 'transcribing') throw new HttpError(409, 'This recording is not waiting for a transcript.');
+  await query(
+    `UPDATE call_recordings SET transcript = ?, language = ?, duration_sec = ?, status = 'transcribed', error = NULL WHERE id = ?`,
+    [text, language || null, duration_sec == null ? null : Math.round(duration_sec), id],
+  );
+}
+
+export async function failTranscript(id, error) {
+  const r = await one('SELECT attempts FROM call_recordings WHERE id = ?', [id]);
+  if (!r) throw new HttpError(404, 'Recording not found.');
+  const status = r.attempts >= MAX_ATTEMPTS ? 'failed' : 'pending';
+  await query('UPDATE call_recordings SET status = ?, error = ? WHERE id = ?', [status, String(error || 'Transcription failed').slice(0, 500), id]);
+}
+
+// ---------------- housekeeping ----------------
+/** Delete audio files of finished recordings older than keep_audio_days (transcripts stay). */
+export async function cleanupOldAudio() {
+  const s = { ...DEFAULT_SETTINGS, ...(await getSetting('calls', {})) };
+  if (!s.keep_audio_days) return 0;
+  const rows = await query(
+    `SELECT id, storage_key FROM call_recordings
+     WHERE audio_deleted_at IS NULL AND storage_key IS NOT NULL AND status IN ('done', 'failed')
+       AND created_at < UTC_TIMESTAMP() - INTERVAL ? DAY LIMIT 500`,
+    [s.keep_audio_days],
+  );
+  for (const r of rows) {
+    fs.rmSync(path.join(RECORDINGS_DIR, path.basename(r.storage_key)), { force: true });
+    await query('UPDATE call_recordings SET audio_deleted_at = UTC_TIMESTAMP() WHERE id = ?', [r.id]);
+  }
+  return rows.length;
+}

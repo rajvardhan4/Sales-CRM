@@ -4,6 +4,10 @@ Company CRM for ad-campaign leads with an iPhone-style mobile web app and a **Cl
 (ask Claude about your pipeline, plan calls, log activities), plus an in-app **Ask AI** chat
 (set `ANTHROPIC_API_KEY` to turn it on).
 
+**Call recordings:** upload phone call recordings → matched to leads by number → transcribed by our own
+Whisper worker ([worker/README.md](worker/README.md), no paid speech API) → Claude verdict (hot / follow up /
+not interested) logged on the lead.
+
 - **Start here:** [HANDOFF.md](HANDOFF.md) — goal, architecture, security, status, and the prompt for new agents.
 - **Deploy:** [docs/DEPLOY_HOSTINGER.md](docs/DEPLOY_HOSTINGER.md)
 

@@ -3,6 +3,7 @@ import { h, icon, chevron, avatar, fmtDateTime, relTime, isOverdue, openSheet, t
 import { frame, section, list } from './frame.js';
 import { stageChip, scoreChip, logActivitySheet, followupPicker, ownerName } from './components.js';
 import { rerender } from '../app.js';
+import { leadRecordingsSection } from './calls.js';
 
 const TYPE_STYLE = {
   call: ['phone', 'bg-green'],
@@ -153,6 +154,8 @@ export async function leadView(id) {
         h('div', { class: 'footnote secondary' }, `${a.user_name || 'System'}${a.via === 'claude' ? ' via Claude' : ''} · ${fmtDateTime(a.created_at)}`),
         a.notes ? h('div', { class: 'tl-notes' }, a.notes) : null));
   });
+  const recs = await leadRecordingsSection(l.id);
+  if (recs) f.content.append(recs);
   f.content.append(section('History', items.length ? h('div', { class: 'list timeline' }, items) : h('div', { class: 'card subhead secondary' }, 'No activity yet. Tap Call to start.')));
 
   // details

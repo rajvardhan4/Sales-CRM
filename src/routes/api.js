@@ -18,6 +18,7 @@ import { readSpreadsheet, mapRows, importLeads } from '../services/importer.js';
 import { config } from '../config.js';
 import { isYmd } from '../services/time.js';
 import { askAssistant, askSchema } from '../services/assistant.js';
+import { calls } from './calls.js';
 
 export const api = express.Router();
 
@@ -107,6 +108,9 @@ api.get('/meta', ah(async (req, res) => {
   const users = await query("SELECT id, name, role FROM users WHERE is_active = 1 ORDER BY name");
   res.json({ stages: STAGES, outcomes: OUTCOMES, activityTypes: ACTIVITY_TYPES, roles: ROLES, campaigns, users, appOrigin: config.appOrigin, aiEnabled: config.ai.enabled });
 }));
+
+// ---------- call recordings (managers + admins) ----------
+api.use('/calls', calls);
 
 // ---------- Ask AI (read-only assistant, runs as the signed-in user) ----------
 const aiLimiter = rateLimit({

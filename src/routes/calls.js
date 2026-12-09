@@ -1,0 +1,120 @@
+// /api/calls/* — call recordings for managers and admins (session + CSRF, mounted in routes/api.js).
+import crypto from 'node:crypto';
+import path from 'node:path';
+import express from 'express';
+import multer from 'multer';
+import { z } from 'zod';
+import { requireRole, audit } from '../security.js';
+import { HttpError } from '../services/leads.js';
+import {
+  AUDIO_TYPES, MAX_AUDIO_BYTES, RECORDINGS_DIR, getCallSettings, saveCallSettings, rotateWorkerKey, createRecordings,
+  listRecordings, getRecording, audioPath, assignLead, retryRecording, deleteRecording,
+} from '../services/calls.js';
+import { processRecording, logRecordingOnLead } from '../services/call-analysis.js';
+
+export const calls = express.Router();
+const ah = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
+const parse = (schema, data) => {
+  const r = schema.safeParse(data);
+  if (!r.success) throw new HttpError(400, r.error.issues.map((i) => `${i.path.join('.') || 'input'}: ${i.message}`).join('; '));
+  return r.data;
+};
+const id = (req) => parse(z.coerce.number().int().positive(), req.params.id);
+
+calls.use(requireRole('admin', 'manager'));
+
+// ---------- settings ----------
+calls.get('/settings', ah(async (_req, res) => res.json(await getCallSettings())));
+
+calls.put('/settings', requireRole('admin'), ah(async (req, res) => {
+  const body = parse(z.object({
+    numbers: z.array(z.object({ number: z.string().trim().min(6).max(30), label: z.string().trim().max(40).optional() })).max(5),
+    keep_audio_days: z.number().int().min(0).max(3650),
+  }), req.body);
+  const out = await saveCallSettings(body);
+  await audit(req, 'calls_settings', 'settings', 'calls', { numbers: out.numbers.length, keep_audio_days: out.keep_audio_days });
+  res.json(out);
+}));
+
+calls.post('/worker-key', requireRole('admin'), ah(async (req, res) => {
+  const key = await rotateWorkerKey(req.user.id);
+  await audit(req, 'worker_key_created', 'settings', 'worker_key');
+  res.json({ key });
+}));
+
+// ---------- upload ----------
+const upload = multer({
+  storage: multer.diskStorage({
+    destination: RECORDINGS_DIR,
+    filename: (_req, file, cb) => cb(null, `${crypto.randomUUID()}${path.extname(file.originalname).toLowerCase()}`),
+  }),
+  limits: { fileSize: MAX_AUDIO_BYTES, files: 20, fields: 30 },
+  fileFilter: (_req, file, cb) => cb(null, Boolean(AUDIO_TYPES[path.extname(file.originalname).toLowerCase()])),
+});
+
+calls.post('/recordings', upload.array('files', 20), ah(async (req, res) => {
+  const files = req.files || [];
+  if (!files.length) throw new HttpError(400, `Choose audio files (${Object.keys(AUDIO_TYPES).join(', ')}), max 60 MB each.`);
+  const body = parse(z.object({
+    phone: z.string().trim().max(30).optional(),
+    test: z.enum(['0', '1']).default('0'),
+    modified: z.string().max(2000).optional(),
+  }), req.body);
+  let modified = [];
+  try { modified = body.modified ? JSON.parse(body.modified) : []; } catch { modified = []; }
+  const results = await createRecordings(req.user, files, {
+    phone: body.phone || undefined,
+    test: body.test === '1',
+    modified: Array.isArray(modified) ? modified.slice(0, files.length) : [],
+  });
+  await audit(req, 'recordings_upload', 'call_recording', null, {
+    created: results.filter((r) => r.status === 'created').length, test: body.test === '1',
+  });
+  res.json({ results });
+}));
+
+// ---------- read ----------
+calls.get('/recordings', ah(async (req, res) => {
+  const q = parse(z.object({
+    filter: z.enum(['all', 'unmatched', 'failed', 'pending', 'hot']).default('all'),
+    lead_id: z.coerce.number().int().positive().optional(),
+    limit: z.coerce.number().int().min(1).max(100).default(50),
+    offset: z.coerce.number().int().min(0).default(0),
+  }), req.query);
+  res.json(await listRecordings(q));
+}));
+
+calls.get('/recordings/:id', ah(async (req, res) => res.json(await getRecording(id(req)))));
+
+calls.get('/recordings/:id/audio', ah(async (req, res) => {
+  const a = await audioPath(id(req));
+  res.setHeader('Content-Type', a.mime);
+  res.setHeader('Content-Disposition', 'inline');
+  res.setHeader('Cache-Control', 'private, no-store');
+  res.sendFile(a.file);
+}));
+
+// ---------- fixes ----------
+calls.patch('/recordings/:id', ah(async (req, res) => {
+  const rid = id(req);
+  const body = parse(z.object({ lead_id: z.number().int().positive() }), req.body);
+  await assignLead(rid, body.lead_id);
+  await audit(req, 'recording_assign', 'call_recording', rid, { lead_id: body.lead_id });
+  // Already analysed while unmatched → log it on the lead now.
+  try { await logRecordingOnLead(rid); } catch (e) { console.error('log after assign failed', e); }
+  res.json(await getRecording(rid));
+}));
+
+calls.post('/recordings/:id/retry', ah(async (req, res) => {
+  const rid = id(req);
+  const status = await retryRecording(rid);
+  if (status === 'transcribed') await processRecording(rid);
+  res.json(await getRecording(rid));
+}));
+
+calls.delete('/recordings/:id', requireRole('admin'), ah(async (req, res) => {
+  const rid = id(req);
+  await deleteRecording(rid);
+  await audit(req, 'recording_delete', 'call_recording', rid);
+  res.json({ ok: true });
+}));

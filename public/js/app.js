@@ -10,6 +10,7 @@ import { askView } from './views/ask.js';
 import { importView } from './views/import.js';
 import { campaignsView } from './views/campaigns.js';
 import { settingsView, usersView, connectorView, passwordView, auditView } from './views/settings.js';
+import { recordingsView, recordingView, callSettingsView } from './views/calls.js';
 
 const root = document.getElementById('root');
 
@@ -28,6 +29,9 @@ const routes = [
   [/^\/settings\/connector$/, () => connectorView()],
   [/^\/settings\/password$/, () => passwordView()],
   [/^\/settings\/audit$/, () => auditView()],
+  [/^\/calls$/, (_m, q) => recordingsView(q)],
+  [/^\/calls\/(\d+)$/, (m) => recordingView(Number(m[1]))],
+  [/^\/settings\/calls$/, () => callSettingsView()],
 ];
 
 const TABS = [

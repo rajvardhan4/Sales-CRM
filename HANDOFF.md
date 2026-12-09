@@ -73,11 +73,14 @@ Web API and MCP share the same service layer (`src/services/leads.js`), so permi
 server.js                  Entry point: security headers, rate limits, routes, static files, error handler, auto-migrate
 src/config.js              Env vars (fails fast if DB_USER/DB_NAME missing)
 src/db.js                  mysql2 pool (UTC, no multi-statements), query helpers, transactions
-src/schema.js              Migrations (append-only list). Tables: users, sessions, api_tokens, campaigns, leads, activities, audit_log
+src/schema.js              Migrations (append-only list). Tables: users, sessions, api_tokens, campaigns, leads, activities, audit_log,
+                           app_settings, call_recordings (migration 2)
 src/migrate.js             Runs pending migrations (also on every server start)
 src/constants.js           Stages, outcomes, activity types, score labels, auto stage-transition rules
 src/security.js            Login (bcrypt + lockout), sessions (hashed), CSRF, roles, API tokens (hashed), audit log
 src/routes/api.js          REST API for the web app (auth, setup, dashboard, leads, import, campaigns, users, tokens, audit)
+src/routes/calls.js        /api/calls/* — recordings upload/list/detail/audio/assign/retry/delete + admin settings & worker key
+src/routes/worker.js       /worker/* — transcription worker API (Bearer crmw_ key, no cookies): next job, audio, transcript, fail
 src/mcp.js                 MCP server: 10 tools + 2 prompts, runs as the token's user
 src/services/crm-tools.js  The 8 READ-ONLY tools, shared by MCP and Ask AI (one definition, same scoping)
 src/services/assistant.js  In-app "Ask AI": Claude API tool runner over the read-only tools, as the signed-in user
@@ -86,15 +89,19 @@ src/services/importer.js   CSV/XLSX → leads: column aliasing, Meta prefix clea
 src/services/xlsx.js       Safe in-memory .xlsx reader (zip-bomb guard)
 src/services/scoring.js    Rule-based 0–100 score with reasons
 src/services/time.js       "Today" in Asia/Kolkata while DB is UTC
+src/services/calls.js      Call recordings: settings, worker key, file-name parsing (number + time), lead matching, queue, cleanup
+src/services/call-analysis.js  Claude structured-output verdict on a transcript → logs the call on the lead (via 'claude')
+worker/transcribe.py       Python worker (faster-whisper, runs on our own PC/VPS — no paid speech API). See worker/README.md
 public/index.html          SPA shell (no inline scripts/styles — CSP)
 public/css/app.css         iOS-style design system (light + dark, blur materials, SF type scale)
 public/js/app.js           Boot, router, tab bar / sidebar
 public/js/api.js           fetch wrapper (CSRF header), app state
 public/js/ui.js            Safe DOM builder h(), icons, sheets, toasts, formatters
-public/js/views/*.js       Screens: auth, home, leads, lead, reports, ask (Ask AI chat), import, campaigns, settings, components, frame
+public/js/views/*.js       Screens: auth, home, leads, lead, reports, ask (Ask AI chat), calls (recordings + setup), import, campaigns, settings, components, frame
 scripts/                   migrate, create-admin, import-file (CLI), smoke-test (43 end-to-end checks vs a running server)
 docs/USER_GUIDE.md         Hinglish guide for telecallers/managers (share with the team)
 tests/core.test.js         Unit tests for importer, scoring, pipeline rules, xlsx reader, timezones
+tests/calls.test.js        Unit tests for recording file-name parsing
 docs/DEPLOY_HOSTINGER.md   Step-by-step deployment
 ```
 
@@ -131,6 +138,25 @@ The 8 read tools live in `src/services/crm-tools.js`; the 2 write tools stay in 
 - Off unless `ANTHROPIC_API_KEY` is set (`/api/meta` → `aiEnabled`; tab hidden for non-admins when off).
 - Env: `ANTHROPIC_API_KEY`, optional `AI_MODEL`, `AI_EFFORT`, `AI_QUESTIONS_PER_HOUR` (default 30 per user).
 - Server-side refusal fallback is on (`fallbacks: "default"`). Chat history is kept only in page memory.
+
+### Call recordings (`src/services/calls.js`, `call-analysis.js`, `worker/`, `public/js/views/calls.js`)
+Owner's decision (2026-12-09, "Option A"): telecallers call from an **Android phone with a normal SIM** (owner's own
+number now, a new company SIM later) with the phone's **automatic call recording** on. WhatsApp comes later on the
+same number. Transcription must be **self-hosted** (no paid speech-to-text API).
+1. Recordings are uploaded in **Settings → Call Recordings** (managers/admins, up to 20 files × 60 MB; m4a/mp3/amr/wav/ogg/3gp…).
+   Files go to `RECORDINGS_DIR` on disk (default `data/recordings`, never public); SHA-256 dedupe.
+2. The customer number + call time are read from the file name (`parseRecordingName`); the admin's own company
+   numbers (Settings → Call Recording Setup) are ignored. Matched to `leads.phone_normalized`; unmatched ones can be
+   linked by hand. "Test only" uploads skip writing on the lead. An optional number field overrides the file name.
+3. `worker/transcribe.py` (faster-whisper, on an always-on PC or VPS — Hostinger web hosting cannot run it) polls
+   `POST /worker/next`, downloads the audio, posts the transcript. 3 attempts, then `failed`. Stale claims (30 min) are re-queued.
+4. On transcript, `processRecording` asks Claude (structured JSON via `zodOutputFormat`, no tools — transcript is
+   untrusted) for verdict `hot|follow_up|not_interested|no_answer|wrong_number|unclear`, outcome, Hinglish summary,
+   key points, objections, next step, follow-up days, interest 0–100. Near-empty transcripts are `no_answer` without AI.
+   Then `logActivity(type 'call', via 'claude', meta {recording_id…})` → stage moves + follow-up set as usual.
+5. Without `ANTHROPIC_API_KEY` transcripts still work; the AI step waits (Retry after adding the key, or the 2-min sweep).
+6. Audio is deleted after `keep_audio_days` (default 30; hourly job); transcript + analysis stay.
+Statuses: `pending → transcribing → transcribed → analyzing → done` (or `failed`).
 
 ---
 
@@ -174,6 +200,12 @@ Deployment: **see `docs/DEPLOY_HOSTINGER.md`.**
 - Ask AI: read-only tools only, runs as the signed-in user (same `scope()`), per-user limit (30/hour), zod-validated
   input (≤20 turns, ≤4000 chars each), audit logs only that a question was asked (not its text), API key only in env,
   chat never stored in the browser's storage.
+- Call recordings: managers/admins only; audio stored outside `public/` with random file names, streamed only through
+  the authenticated API; extension allow-list, 60 MB cap, 20 files per upload; content hash dedupe. Worker key `crmw_`
+  + 256-bit random, only SHA-256 stored (constant-time compare), shown once, rotating replaces it; the worker can only
+  claim jobs, fetch the audio of a job it claimed and post transcripts (no lead/user access); own rate limit 120/min.
+  Transcripts go to Claude with no tools and a fixed JSON output shape (prompt-injection on a call cannot act).
+  Audio auto-deleted after the retention period. Settings + key changes + uploads + deletes are audited.
 - First admin: CLI `npm run create-admin`, or browser setup that works **only** while no users exist **and** `SETUP_TOKEN` (16+ chars) is set.
 
 ---
@@ -198,6 +230,14 @@ Done:
 - [x] **Ask AI chat** inside the app (2026-12-09): guards tested (no key → 503, bad input → 400, no CSRF → 403,
       signed out → 401); all 8 read tools run as admin and caller; chat UI tested at 375px with stubbed answers.
       **Not yet tested against the real Claude API** — needs `ANTHROPIC_API_KEY` in `.env` / hPanel.
+- [x] **Call recordings (Option A)** (2026-12-09): upload → number/time from file name → lead match → own Whisper
+      worker → Claude verdict → logged on the lead. Tested locally end-to-end with the real Python worker
+      (faster-whisper 1.2.1, `base` model, CPU): TTS sample transcribed word-perfect in 3–4 s; silent recording →
+      `no_answer` without AI → lead moved New → Attempted with an 11:00 follow-up; corrupt file → 3 attempts → Failed;
+      duplicate upload detected; AI step simulated (follow_up → Qualified, logged once). Security checks: caller 403,
+      no CSRF 403, bad/missing worker key 401, worker cannot fetch audio it did not claim (404), bad number 400.
+      Unit tests 11/11, smoke test 43/43. UI checked at 375px (setup, list, detail with audio, link-to-lead, lead page).
+      **The Claude verdict call itself is untested against the real API** (no key locally).
 
 Next (in priority order):
 1. Deploy to Hostinger (follow `docs/DEPLOY_HOSTINGER.md`), create admin, import the 3 tabs, add telecallers.
@@ -206,12 +246,21 @@ Next (in priority order):
 4. **Meta Lead Ads webhook** → leads arrive automatically (needs Meta Business app + page access token).
 5. WhatsApp templates / click-to-WhatsApp with pre-filled message per campaign.
 6. Per-campaign custom stages (the `campaigns.settings` JSON column is reserved for this).
-7. **Phase 2 — call recordings:** cloud dialer with recording API (e.g. Exotel/Ozonetel/Knowlarity) → store audio → speech-to-text (Hindi-English) → Claude API analysis (intent, objections, next step) → save to `activities.meta` and re-score.
+7. **Call recordings — go live:** set `ANTHROPIC_API_KEY` + `RECORDINGS_DIR` on Hostinger, add the company number,
+   create the worker key, run `worker/transcribe.py` on an always-on PC/VPS (`small` model to start, `medium` if
+   Hindi quality is weak). Test with 2–3 real calls; check the file-name format of the team's phone brand matches
+   `parseRecordingName` (add a pattern + unit test if not).
+8. **Recordings without manual upload:** a small Android helper (or an auto-sync app pointed at an upload endpoint)
+   that sends new recordings automatically. iPhone cannot record calls through apps.
+9. **WhatsApp** on the same company number (owner's plan): WhatsApp Business API / Cloud API → messages logged as activities.
 
 Known limitations:
 - Auto-assign handles 200 leads per tap.
 - Reports group by ad/adset/platform; no spend/CPL yet (needs Meta Ads API).
 - No email/password-reset flow (admin resets passwords in Team).
+- Call recordings: phones store recordings in brand-specific places and names; numbers saved only as a contact name
+  (no digits in the file name) cannot be matched automatically — link them by hand or type the number on upload.
+- The worker processes one recording at a time; run a second copy on another machine for more throughput.
 
 ---
 
@@ -270,3 +319,10 @@ My task for you now: <DESCRIBE THE TASK HERE>
 - **2026-12-09** — **Ask AI** chat tab: `src/services/assistant.js` (Claude API tool runner, `@anthropic-ai/sdk`),
   `POST /api/ai/ask`, `public/js/views/ask.js`. Read tools moved to `src/services/crm-tools.js` and shared with MCP
   (MCP behaviour unchanged; smoke test 43/43). New env `ANTHROPIC_API_KEY` (+ optional `AI_*`).
+- **2026-12-09** — **Call recordings (Option A: Android phone + SIM with auto call recording; owner's number now,
+  company SIM later; WhatsApp later).** Migration 2 (`app_settings`, `call_recordings`); `src/services/calls.js`,
+  `src/services/call-analysis.js` (Claude structured output, no tools), `src/routes/calls.js` (`/api/calls/*`),
+  `src/routes/worker.js` (`/worker/*`, `crmw_` key), background sweep (2 min) + audio cleanup (hourly) in `server.js`;
+  `logActivity` now stores `meta` and returns `activityId`. Python worker `worker/transcribe.py` (faster-whisper;
+  pins `av<16`; CPU default with GPU→CPU fallback). UI: Settings → Call Recordings / Call Recording Setup, recording
+  detail, recordings on the lead page. New env `RECORDINGS_DIR`. Docs: worker/README.md, deploy guide, user guide.

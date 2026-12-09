@@ -28,6 +28,19 @@
 Jawab mein `#123` jaisa number dabao toh wo lead khul jayegi. Ask AI sirf **padh** sakta hai —
 call log karna ya stage badalna lead screen se hi karo. Caller ko sirf apni aur unassigned leads ka jawab milega.
 
+## Call recording (AI call review)
+Phone (Android) mein **automatic call recording ON** rakho (Phone app → Settings → Call recording → Always).
+Lead screen se **Call** dabao — call company SIM se jayegi aur phone khud record karega.
+- Din mein ek baar (ya jab chaho) manager/admin **Settings → Call Recordings → Upload** se recordings daale
+  (phone ke *Recordings / Call recordings* folder se, ek saath 20 files tak).
+- File ke naam mein customer ka number hota hai, isliye CRM khud sahi lead se jod deta hai.
+  Agar number nahi mila toh recording kholo → **Link to a lead…**
+- Kuch minute mein transcript aata hai, phir AI batata hai: **Hot / Follow up / Not interested**, short summary,
+  customer ki objections, next step — aur ye sab lead ki **History** mein likh deta hai, follow-up date ke saath.
+- Sirf test karna hai? **Test only** on karke upload karo — lead par kuch nahi likha jayega.
+- Admin: **Settings → Call Recording Setup** mein company ka calling number daalo (abhi apna, baad mein naya SIM —
+  bas number badal do) aur transcription worker ka key banao.
+
 ## Claude se baat karna
 Settings → **Claude Connector** → token banao → jo config dikhega wo Claude Desktop mein paste karo.
 Phir Claude se pooch sakte ho:

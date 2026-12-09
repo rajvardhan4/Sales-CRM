@@ -71,6 +71,7 @@ const ICONS = {
   calendar: S('<rect x="3" y="4.5" width="18" height="16.5" rx="3"/><path d="M3 9.5h18M8 2.5v4M16 2.5v4"/>'),
   arrowUp: S('<path d="M12 19V5M5.5 11.5 12 5l6.5 6.5" stroke-width="2.6"/>'),
   tray: S('<path d="M3 13.5 5.5 4.5h13l2.5 9V19a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 19z"/><path d="M3 13.5h5l1.5 2.5h5l1.5-2.5h5"/>'),
+  waveform: S('<path d="M3 12h1.5M7 8.5v7M10.5 4.5v15M14 7.5v9M17.5 10v4M21 12h0"/>'),
 };
 
 export function icon(name, cls = '') {

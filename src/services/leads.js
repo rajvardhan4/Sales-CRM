@@ -208,8 +208,9 @@ export async function logActivity(user, leadId, input) {
   return tx(async (conn) => {
     const isContact = CONTACT_TYPES.includes(input.type);
     const newStage = isContact && input.outcome ? stageAfterOutcome(row.stage, input.outcome) : row.stage;
-    await conn.execute('INSERT INTO activities (lead_id, user_id, type, outcome, notes, via) VALUES (?, ?, ?, ?, ?, ?)', [
-      row.id, user.id, input.type, input.outcome || null, input.notes ? String(input.notes).slice(0, 5000) : null, input.via || 'app',
+    const [ins] = await conn.execute('INSERT INTO activities (lead_id, user_id, type, outcome, notes, meta, via) VALUES (?, ?, ?, ?, ?, ?, ?)', [
+      row.id, user.id, input.type, input.outcome || null, input.notes ? String(input.notes).slice(0, 5000) : null,
+      input.meta ? JSON.stringify(input.meta) : null, input.via || 'app',
     ]);
     const sets = [];
     const params = [];
@@ -240,7 +241,7 @@ export async function logActivity(user, leadId, input) {
     }
     if (sets.length) await conn.execute(`UPDATE leads SET ${sets.join(', ')} WHERE id = ?`, [...params, row.id]);
     await rescore(conn, row.id);
-    return { stage: newStage };
+    return { stage: newStage, activityId: ins.insertId };
   });
 }
 
