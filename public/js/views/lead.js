@@ -151,7 +151,7 @@ export async function leadView(id) {
       h('div', { class: `tl-icon ${bg}` }, icon(ic)),
       h('div', { class: 'tl-body' },
         h('div', { class: 'tl-head' }, h('b', {}, title), h('span', { class: 'footnote secondary' }, relTime(a.created_at))),
-        h('div', { class: 'footnote secondary' }, `${a.user_name || 'System'}${a.via === 'claude' ? ' via Claude' : ''} · ${fmtDateTime(a.created_at)}`),
+        h('div', { class: 'footnote secondary' }, `${a.user_name || 'System'}${a.via === 'claude' ? ' via Claude' : a.via === 'local_ai' ? ' via Local AI' : ''} · ${fmtDateTime(a.created_at)}`),
         a.notes ? h('div', { class: 'tl-notes' }, a.notes) : null));
   });
   const recs = await leadRecordingsSection(l.id);

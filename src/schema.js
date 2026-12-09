@@ -190,4 +190,11 @@ export const migrations = [
       "ALTER TABLE call_recordings ADD COLUMN source VARCHAR(10) NOT NULL DEFAULT 'upload' AFTER uploaded_by",
     ],
   },
+  {
+    id: 4,
+    name: 'call recordings: local AI (Ollama on the worker PC) attempt counter',
+    statements: [
+      'ALTER TABLE call_recordings ADD COLUMN ai_attempts TINYINT UNSIGNED NOT NULL DEFAULT 0 AFTER attempts',
+    ],
+  },
 ];

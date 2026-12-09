@@ -1,12 +1,14 @@
 // /worker/* — used only by the transcription worker (worker/transcribe.py) running on a PC or VPS.
 // Auth: "Authorization: Bearer crmw_…" worker key (Settings → Call Recording). No cookies, no CSRF.
 // The worker can only fetch queued audio and post transcripts back; it cannot read leads or users.
+// With the local AI engine it also gets the review prompt for one claimed call (that call's lead details
+// and transcript only) and posts its model's answer back, which is validated before it is used.
 import express from 'express';
 import { z } from 'zod';
 import { HttpError } from '../services/leads.js';
 import { verifyWorkerKey, markWorkerSeen, claimNext, audioPath, saveTranscript, failTranscript, createRecordings } from '../services/calls.js';
 import { recordingUpload } from './calls.js';
-import { processRecording } from '../services/call-analysis.js';
+import { processRecording, claimLocalAnalysis, saveLocalAnalysis, failLocalAnalysis } from '../services/call-analysis.js';
 
 export const worker = express.Router();
 const ah = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
@@ -66,4 +68,28 @@ worker.post('/recordings/:id/fail', ah(async (req, res) => {
   const r = z.object({ error: z.string().max(500).default('Transcription failed') }).safeParse(req.body || {});
   await failTranscript(id(req), r.success ? r.data.error : 'Transcription failed');
   res.json({ ok: true });
+}));
+
+// ---------- local AI (Ollama on the worker PC) ----------
+worker.post('/next-analysis', ah(async (_req, res) => {
+  const job = await claimLocalAnalysis();
+  if (!job) return res.status(204).end();
+  res.json(job);
+}));
+
+worker.post('/recordings/:id/analysis', ah(async (req, res) => {
+  const rid = id(req);
+  const r = z.object({
+    analysis: z.record(z.string(), z.unknown()),
+    model: z.string().max(80).optional(),
+  }).safeParse(req.body);
+  if (!r.success) throw new HttpError(400, 'Invalid analysis payload.');
+  await saveLocalAnalysis(rid, r.data.analysis, r.data.model);
+  res.json({ ok: true });
+}));
+
+worker.post('/recordings/:id/analysis-fail', ah(async (req, res) => {
+  const r = z.object({ error: z.string().max(400).default('failed') }).safeParse(req.body || {});
+  const status = await failLocalAnalysis(id(req), r.success ? r.data.error : 'failed');
+  res.json({ ok: true, status });
 }));

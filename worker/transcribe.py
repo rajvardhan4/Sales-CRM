@@ -5,7 +5,12 @@ Sales Pipeline CRM — call recording transcription worker.
 Runs on any always-on computer (office PC, laptop, or a VPS) — NOT on Hostinger web hosting.
 It asks the CRM for the next uploaded call recording, turns speech into text with Whisper
 (faster-whisper, runs fully on this machine: no paid speech API, no API key), and sends the
-transcript back. The CRM then makes the AI verdict and logs the call on the lead.
+transcript back.
+
+Local AI verdict (no API key): with Ollama installed on this PC (https://ollama.com) the worker also
+writes the verdict (hot / follow up / not interested, summary, next step) with a free local model and
+sends it to the CRM, which logs the call on the lead. Set OLLAMA_MODEL (default qwen2.5:7b) and run
+"ollama pull qwen2.5:7b" once. If the CRM is set to use Claude instead, the worker only transcribes.
 
 Setup (once):
     python -m venv .venv
@@ -35,7 +40,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-VERSION = "1.0"
+VERSION = "1.1"
 HERE = Path(__file__).resolve().parent
 
 
@@ -71,6 +76,13 @@ MAX_BYTES = 60 * 1024 * 1024
 SETTLE_SECONDS = 30  # a file must be unchanged this long (still syncing otherwise)
 # Words that help Whisper spell your business terms right (brand names, products, cities).
 PROMPT = os.environ.get("WHISPER_PROMPT", "Sales call in Hindi and English. Namaste, haan ji, website, WhatsApp, price, budget.")
+
+# Local AI verdict with Ollama (https://ollama.com). OLLAMA_MODEL=off → this PC only transcribes.
+OLLAMA_URL = os.environ.get("OLLAMA_URL", "http://localhost:11434").rstrip("/")
+OLLAMA_MODEL = os.environ.get("OLLAMA_MODEL", "qwen2.5:7b").strip()
+OLLAMA_NUM_CTX = int(os.environ.get("OLLAMA_NUM_CTX", "8192"))
+LOCAL_AI = OLLAMA_MODEL.lower() not in ("", "off", "none", "0", "false")
+OLLAMA_RECHECK_SECONDS = 300
 
 HEADERS = {
     "Authorization": f"Bearer {WORKER_KEY}",
@@ -247,6 +259,86 @@ def _transcribe(file: Path) -> dict:
     }
 
 
+# ---------------- local AI verdict (Ollama) ----------------
+_ollama = {"ok": False, "checked": 0.0, "said": ""}
+
+
+def ollama_ready() -> bool:
+    """Is Ollama running here with OLLAMA_MODEL pulled? Checked at most every few minutes."""
+    if not LOCAL_AI:
+        return False
+    if _ollama["ok"] or time.time() - _ollama["checked"] < OLLAMA_RECHECK_SECONDS:
+        return _ollama["ok"]
+    _ollama["checked"] = time.time()
+    try:
+        with urllib.request.urlopen(OLLAMA_URL + "/api/tags", timeout=10) as res:
+            names = {m.get("name", "") for m in json.loads(res.read().decode("utf-8")).get("models", [])}
+        want = OLLAMA_MODEL if ":" in OLLAMA_MODEL else OLLAMA_MODEL + ":latest"
+        ok = want in names
+        msg = "" if ok else f"Local AI: model '{OLLAMA_MODEL}' is not in Ollama yet. Run: ollama pull {OLLAMA_MODEL}"
+    except (urllib.error.URLError, TimeoutError, ConnectionError, ValueError) as e:
+        ok, msg = False, f"Local AI: Ollama is not running at {OLLAMA_URL} ({e}). Start Ollama, or set OLLAMA_MODEL=off."
+    if ok and not _ollama["ok"]:
+        log(f"Local AI ON: Ollama {OLLAMA_MODEL} writes the call verdicts")
+    if msg and msg != _ollama["said"]:
+        log(msg)
+    _ollama.update(ok=ok, said=msg)
+    HEADERS["X-Worker-Info"] = f"v{VERSION} {platform.node()[:40]} {MODEL}" + (f" + {OLLAMA_MODEL}" if ok else "")
+    return ok
+
+
+def ollama_chat(system: str, prompt: str, schema: dict) -> dict:
+    body = {
+        "model": OLLAMA_MODEL,
+        "messages": [{"role": "system", "content": system}, {"role": "user", "content": prompt}],
+        "format": schema,          # Ollama forces the answer into this JSON shape
+        "stream": False,
+        "keep_alive": "10m",
+        "options": {"temperature": 0, "num_ctx": OLLAMA_NUM_CTX},
+    }
+    req = urllib.request.Request(
+        OLLAMA_URL + "/api/chat", data=json.dumps(body).encode("utf-8"), method="POST",
+        headers={"Content-Type": "application/json"},
+    )
+    with urllib.request.urlopen(req, timeout=900) as res:
+        out = json.loads(res.read().decode("utf-8"))
+    return json.loads(out["message"]["content"])
+
+
+def analyze_once() -> bool:
+    """Review one transcribed call with the local model. Returns True if there was one."""
+    if not ollama_ready():
+        return False
+    with request("POST", "/worker/next-analysis", body={}) as res:
+        if res.status == 204:
+            return False
+        job = json.loads(res.read().decode("utf-8"))
+    rid = job["id"]
+    log(f"Recording #{rid}: local AI review ({OLLAMA_MODEL}), attempt {job.get('attempt')}")
+    started = time.time()
+    stage = "ollama"
+    try:
+        try:
+            analysis = ollama_chat(job["system"], job["prompt"], job["schema"])
+        except (ValueError, KeyError):  # not valid JSON — rare with "format"; try once more
+            analysis = ollama_chat(job["system"], job["prompt"], job["schema"])
+        stage = "crm"
+        with request("POST", f"/worker/recordings/{rid}/analysis", body={"analysis": analysis, "model": OLLAMA_MODEL}):
+            pass
+        log(f"  verdict {analysis.get('verdict')} · interest {analysis.get('interest')} · {time.time() - started:.0f}s ✓")
+    except Exception as e:  # report and move on; the CRM retries up to 3 times
+        if stage == "ollama" and isinstance(e, (urllib.error.URLError, ConnectionError, TimeoutError)):
+            _ollama.update(ok=False, checked=time.time())  # Ollama went away; re-check later
+        msg = f"{type(e).__name__}: {e}"[:380]
+        log(f"  local AI FAILED: {msg}")
+        try:
+            with request("POST", f"/worker/recordings/{rid}/analysis-fail", body={"error": msg}):
+                pass
+        except Exception as e2:
+            log(f"  could not report the failure: {e2}")
+    return True
+
+
 def work_once() -> bool:
     """Process one recording. Returns True if there was one."""
     with request("POST", "/worker/next", body={}) as res:
@@ -295,6 +387,9 @@ def main() -> int:
         return 2
 
     log(f"CRM worker v{VERSION} → {CRM_URL} · model {MODEL} · language {LANGUAGE or 'auto'}")
+    if not LOCAL_AI:
+        log("Local AI off (OLLAMA_MODEL=off): this PC only transcribes.")
+    ollama_ready()
     state = None
     if WATCH_DIRS:
         state = load_state()
@@ -308,6 +403,7 @@ def main() -> int:
             if state is not None:
                 scan_and_upload(state)
             had_job = work_once()
+            had_job = analyze_once() or had_job
             backoff = POLL_SECONDS
             if args.once:
                 if not had_job:

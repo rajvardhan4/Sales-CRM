@@ -7,7 +7,7 @@ import { z } from 'zod';
 import { requireRole, audit } from '../security.js';
 import { HttpError } from '../services/leads.js';
 import {
-  AUDIO_TYPES, MAX_AUDIO_BYTES, RECORDINGS_DIR, getCallSettings, saveCallSettings, rotateWorkerKey, createRecordings,
+  AUDIO_TYPES, AI_ENGINES, MAX_AUDIO_BYTES, RECORDINGS_DIR, getCallSettings, saveCallSettings, rotateWorkerKey, createRecordings,
   listRecordings, getRecording, audioPath, assignLead, retryRecording, deleteRecording,
 } from '../services/calls.js';
 import { processRecording, logRecordingOnLead } from '../services/call-analysis.js';
@@ -31,9 +31,10 @@ calls.put('/settings', requireRole('admin'), ah(async (req, res) => {
     numbers: z.array(z.object({ number: z.string().trim().min(6).max(30), label: z.string().trim().max(40).optional() })).max(5),
     keep_audio_days: z.number().int().min(0).max(3650),
     auto_only_leads: z.boolean().optional(),
+    ai_engine: z.enum(AI_ENGINES).optional(),
   }), req.body);
   const out = await saveCallSettings(body);
-  await audit(req, 'calls_settings', 'settings', 'calls', { numbers: out.numbers.length, keep_audio_days: out.keep_audio_days });
+  await audit(req, 'calls_settings', 'settings', 'calls', { numbers: out.numbers.length, keep_audio_days: out.keep_audio_days, ai_engine: out.ai_engine });
   res.json(out);
 }));
 

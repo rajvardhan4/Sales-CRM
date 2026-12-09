@@ -81,7 +81,9 @@ The website stores recordings; speech-to-text runs on **your own always-on PC or
 (free Whisper, no API key). Hostinger web hosting cannot run it.
 1. CRM → Settings → **Call Recording Setup**: add the company calling number(s), then **Create Worker Key**.
 2. On the PC/VPS follow `worker/README.md` (install Python, `pip install -r requirements.txt`, paste the key in `worker/.env`).
-3. `ANTHROPIC_API_KEY` must be set for the AI verdict (transcripts work without it).
+3. AI verdict: install Ollama on the same PC and `ollama pull qwen2.5:7b` (free, no API key — see `worker/README.md`),
+   and keep **AI verdict = Local AI** (or Auto) in Call Recording Setup. Or set `ANTHROPIC_API_KEY` on Hostinger and
+   choose Claude (paid, better Hinglish).
 4. Hostinger may cap upload size; recordings are usually 1–10 MB, which is fine.
 
 ## Connect Claude

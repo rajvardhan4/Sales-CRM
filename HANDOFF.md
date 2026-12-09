@@ -90,8 +90,8 @@ src/services/xlsx.js       Safe in-memory .xlsx reader (zip-bomb guard)
 src/services/scoring.js    Rule-based 0–100 score with reasons
 src/services/time.js       "Today" in Asia/Kolkata while DB is UTC
 src/services/calls.js      Call recordings: settings, worker key, file-name parsing (number + time), lead matching, queue, cleanup
-src/services/call-analysis.js  Claude structured-output verdict on a transcript → logs the call on the lead (via 'claude')
-worker/transcribe.py       Python worker (faster-whisper, runs on our own PC/VPS — no paid speech API). See worker/README.md
+src/services/call-analysis.js  Verdict on a transcript: Claude structured output, or local AI (Ollama on the worker PC) jobs; logs the call on the lead
+worker/transcribe.py       Python worker (faster-whisper + optional Ollama verdict, runs on our own PC/VPS — no paid API). See worker/README.md
 public/index.html          SPA shell (no inline scripts/styles — CSP)
 public/css/app.css         iOS-style design system (light + dark, blur materials, SF type scale)
 public/js/app.js           Boot, router, tab bar / sidebar
@@ -101,7 +101,7 @@ public/js/views/*.js       Screens: auth, home, leads, lead, reports, ask (Ask A
 scripts/                   migrate, create-admin, import-file (CLI), smoke-test (43 end-to-end checks vs a running server)
 docs/USER_GUIDE.md         Hinglish guide for telecallers/managers (share with the team)
 tests/core.test.js         Unit tests for importer, scoring, pipeline rules, xlsx reader, timezones
-tests/calls.test.js        Unit tests for recording file-name parsing
+tests/calls.test.js        Unit tests for recording file-name parsing + local AI schema
 docs/DEPLOY_HOSTINGER.md   Step-by-step deployment
 ```
 
@@ -109,7 +109,7 @@ docs/DEPLOY_HOSTINGER.md   Step-by-step deployment
 - `campaigns` — one per offer / lead form / ad campaign group. New campaign = new row, no code change.
 - `leads` — fixed contact fields + **`answers` JSON (every form question as-is)** + `source_meta` JSON (ad ids).
   This is what makes different campaigns/forms "just work".
-- `activities` — every call/WhatsApp/email/note/stage change/assignment, with who, when, outcome, notes, `via` (`app`/`claude`).
+- `activities` — every call/WhatsApp/email/note/stage change/assignment, with who, when, outcome, notes, `via` (`app`/`claude`/`local_ai`).
 - Counters on `leads` (`call_count`, `message_count`, `last_contacted_at`, `last_outcome`, `next_followup_at`) keep dashboards fast.
 - Pipeline stages: `new → attempted → connected → qualified → meeting_booked → proposal → won | lost | junk`.
 - Logging an outcome moves the stage automatically, forward only (`src/constants.js → stageAfterOutcome`).
@@ -154,7 +154,15 @@ same number. Transcription must be **self-hosted** (no paid speech-to-text API).
    untrusted) for verdict `hot|follow_up|not_interested|no_answer|wrong_number|unclear`, outcome, Hinglish summary,
    key points, objections, next step, follow-up days, interest 0–100. Near-empty transcripts are `no_answer` without AI.
    Then `logActivity(type 'call', via 'claude', meta {recording_id…})` → stage moves + follow-up set as usual.
-5. Without `ANTHROPIC_API_KEY` transcripts still work; the AI step waits (Retry after adding the key, or the 2-min sweep).
+5. **Verdict engine** (setting `ai_engine`, Settings → Call Recording Setup → AI verdict): `local` = Ollama on the
+   worker PC (owner's choice 2026-12-09: free, no API key), `claude` = Claude API, `auto` (default) = Claude if
+   `ANTHROPIC_API_KEY` is set else local. Local flow: `processRecording` leaves calls with real talk in `transcribed`;
+   the worker calls `POST /worker/next-analysis` (claims one: `status='analyzing'`, `ai_attempts+1`, max 3) and gets
+   `{system, prompt, schema}` built in `call-analysis.js` (JSON schema from the same zod `CallAnalysis`, fields
+   reordered so small models write summary/points before the verdict); it runs Ollama `/api/chat` with
+   `format: schema`, then `POST /worker/recordings/:id/analysis` → zod-validated + clamped → stored with
+   `by: 'local:<model>'` → logged with `via 'local_ai'`. Failures → `/analysis-fail` (retry after 10 min, 3rd → failed).
+   Claude engine without a key: transcripts still work; the AI step waits (Retry after adding the key, or the 2-min sweep).
 6. Audio is deleted after `keep_audio_days` (default 30; hourly job); transcript + analysis stay.
 7. **Auto-fetch** (owner wants no manual upload): phone → Autosync/FolderSync → Google Drive → Drive for desktop on the
    worker PC → worker `WATCH_DIR` scan → `POST /worker/upload` (worker key, `source='auto'`, `uploaded_by` NULL).
@@ -210,7 +218,9 @@ Deployment: **see `docs/DEPLOY_HOSTINGER.md`.**
   the authenticated API; extension allow-list, 60 MB cap, 20 files per upload; content hash dedupe. Worker key `crmw_`
   + 256-bit random, only SHA-256 stored (constant-time compare), shown once, rotating replaces it; the worker can only
   claim jobs, fetch the audio of a job it claimed and post transcripts (no lead/user access); own rate limit 120/min.
-  Transcripts go to Claude with no tools and a fixed JSON output shape (prompt-injection on a call cannot act).
+  Transcripts go to Claude / the local model with no tools and a fixed JSON output shape (prompt-injection on a call
+  cannot act); the local model's answer is untrusted input: zod-validated and length-clamped before use. The worker
+  gets a review prompt only for a call it claimed (`status='analyzing'`), and can only answer that one.
   Audio auto-deleted after the retention period. Auto-fetched personal calls (no lead) are never stored. Settings + key changes + uploads + deletes are audited.
 - First admin: CLI `npm run create-admin`, or browser setup that works **only** while no users exist **and** `SETUP_TOKEN` (16+ chars) is set.
 
@@ -247,6 +257,12 @@ Done:
 - [x] **Auto-fetch** (2026-12-09): worker watch-folder mode tested with a fake synced folder: lead call uploaded,
       transcribed and logged; personal-number call skipped and not stored; `.txt` ignored; a just-written file held
       back until settled; nothing re-sent on the next run; bad worker key 401; setting round-trips.
+- [x] **Local AI verdict with Ollama** (2026-12-09, owner chose free/no API key): tested locally end-to-end with the
+      real worker + Ollama 0.40 on this PC (12 GB RAM, RTX 2050): TTS sales call → Whisper → `llama3.2:3b` verdict
+      (Hot, interest 80, 7 s warm) → logged on the lead (`via local_ai`), stage + follow-up set. Retry re-runs local AI;
+      waiting state when the model is missing; engine switch clears waiting errors; wrong-shape answer → 422 + retry;
+      no key 401, unclaimed 409, invalid engine 400. Unit tests 12/12. **Default `qwen2.5:7b` not yet run** (was
+      still downloading) — test it on the real worker PC with 5–10 real calls.
 
 Next (in priority order):
 1. Deploy to Hostinger (follow `docs/DEPLOY_HOSTINGER.md`), create admin, import the 3 tabs, add telecallers.
@@ -255,9 +271,10 @@ Next (in priority order):
 4. **Meta Lead Ads webhook** → leads arrive automatically (needs Meta Business app + page access token).
 5. WhatsApp templates / click-to-WhatsApp with pre-filled message per campaign.
 6. Per-campaign custom stages (the `campaigns.settings` JSON column is reserved for this).
-7. **Call recordings — go live:** set `ANTHROPIC_API_KEY` + `RECORDINGS_DIR` on Hostinger, add the company number,
-   create the worker key, run `worker/transcribe.py` on an always-on PC/VPS (`small` model to start, `medium` if
-   Hindi quality is weak). Test with 2–3 real calls; check the file-name format of the team's phone brand matches
+7. **Call recordings — go live:** set `RECORDINGS_DIR` on Hostinger (and `ANTHROPIC_API_KEY` only if Claude is
+   wanted), add the company number, create the worker key, run `worker/transcribe.py` on an always-on PC/VPS with
+   Ollama + `qwen2.5:7b` (`small` Whisper model to start, `medium` if Hindi quality is weak). Check 5–10 real local-AI
+   verdicts; if they are often wrong, try a bigger model or switch the engine to Claude. Test with 2–3 real calls; check the file-name format of the team's phone brand matches
    `parseRecordingName` (add a pattern + unit test if not).
 8. **Own Android helper app** (optional, later): would replace Autosync + Google Drive with a direct upload to
    `/worker/upload`-style endpoint per phone. iPhone cannot record calls through apps.
@@ -339,3 +356,8 @@ My task for you now: <DESCRIBE THE TASK HERE>
   (worker key), migration 3 (`call_recordings.source`), setting `auto_only_leads` (drop personal calls), worker
   `WATCH_DIR` / `WATCH_SINCE` folder-watch mode, "Auto" chip, setup steps + toggle on Call Recording Setup, UTF-8
   upload file names. Auto calls are logged as the lead's owner.
+- **2026-12-09** — **Local AI verdict (Ollama, no API key)** — owner does not want a paid key: the worker PC runs the
+  verdict with Ollama (`OLLAMA_MODEL`, default `qwen2.5:7b`). Migration 4 (`call_recordings.ai_attempts`); setting
+  `ai_engine` (auto/local/claude) on the setup page; `/worker/next-analysis`, `/worker/recordings/:id/analysis`,
+  `/analysis-fail`; prompt + JSON schema built server-side, answer zod-validated; activity `via 'local_ai'`; review
+  footer shows which AI wrote it. Worker v1.1. Only the worker PC installs anything; the team just uses the website.

@@ -28,3 +28,16 @@ test('skips the company own number and names without a number', () => {
   assert.ok(n.calledAt);
   assert.deepEqual(parseRecordingName('voice note.ogg'), { phone: null, calledAt: null });
 });
+
+test('local AI schema: reasoning fields first, no huge integer bounds', async () => {
+  const { localAnalysisSchema, hasConversation } = await import('../src/services/call-analysis.js');
+  const s = localAnalysisSchema();
+  const keys = Object.keys(s.properties);
+  assert.ok(keys.indexOf('summary') < keys.indexOf('verdict'), 'summary before verdict');
+  assert.deepEqual([...s.required].sort(), [...keys].sort());
+  assert.equal(s.$schema, undefined);
+  assert.ok(!JSON.stringify(s).includes('maximum'));
+  assert.deepEqual(s.properties.verdict.enum, ['hot', 'follow_up', 'not_interested', 'no_answer', 'wrong_number', 'unclear']);
+  assert.equal(hasConversation('[00:00] Hello?\n[00:02] ...'), false);
+  assert.equal(hasConversation('[00:00] Haan ji, website chahiye, budget thirty thousand'), true);
+});

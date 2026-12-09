@@ -2,13 +2,19 @@
 
 `transcribe.py` turns uploaded call recordings into text with **Whisper running on your own
 computer** ([faster-whisper](https://github.com/SYSTRAN/faster-whisper)). No paid speech API and no
-API key are needed. The CRM then makes the AI verdict and logs the call on the lead.
+API key are needed. With [Ollama](https://ollama.com) on the same PC it also writes the **AI verdict** (hot /
+follow up / not interested, summary, next step) with a free local model, so no API key is needed for that either.
+The CRM then logs the call on the lead.
 
 ```
 Phone (auto call recording) ──upload──▶ CRM (Hostinger) ◀──polls── this worker (office PC / VPS)
                                          │                         downloads audio → Whisper → text
-                                         └── Claude verdict → lead history + follow-up
+                                         │                         transcript → Ollama (local AI) → verdict
+                                         └── verdict → lead history + follow-up
 ```
+
+Only this one worker PC needs Python, Whisper and Ollama. The team just opens the CRM website on their phones or
+laptops — nothing is installed there.
 
 Hostinger web hosting cannot run Whisper. Run the worker on any **always-on** machine:
 an office PC or laptop that stays on, or a small VPS (4 GB RAM is enough for `small`).
@@ -21,7 +27,7 @@ the worker PC, and the worker sends every new recording to the CRM.
 
 ```
 Phone call ─▶ phone records it ─▶ Autosync/FolderSync ─▶ Google Drive ─▶ Drive for desktop (worker PC)
-           ─▶ transcribe.py (WATCH_DIR) ─▶ CRM: match lead ─▶ Whisper text ─▶ Claude verdict ─▶ lead history
+           ─▶ transcribe.py (WATCH_DIR) ─▶ CRM: match lead ─▶ Whisper text ─▶ local AI verdict ─▶ lead history
 ```
 
 1. **Phone** (Samsung / Xiaomi / Redmi / Realme / Oppo / OnePlus): Phone app → Settings → **Call recording → Always**.
@@ -60,6 +66,30 @@ Details:
 5. Keep it running: `python transcribe.py`. To start it with Windows, create a Task Scheduler task
    "At log on" → program `C:\path\to\worker\.venv\Scripts\python.exe`, arguments `transcribe.py`,
    start in `C:\path\to\worker`.
+
+## Local AI verdict (Ollama — free, no API key)
+
+1. Install Ollama from https://ollama.com (Windows/Mac/Linux). It runs in the background on `http://localhost:11434`.
+2. Download the model once: `ollama pull qwen2.5:7b` (≈ 4.7 GB).
+3. In `worker/.env`: `OLLAMA_MODEL=qwen2.5:7b` (default). Restart the worker; it logs
+   `Local AI ON: Ollama qwen2.5:7b writes the call verdicts`.
+4. In the CRM: **Settings → Call Recording Setup → AI verdict → Local AI (free)** (or *Auto*: Local when the server has
+   no `ANTHROPIC_API_KEY`). The setup page shows the worker's model next to the AI verdict row.
+
+How it works: after a transcript, the worker asks the CRM for the review prompt of that call (`/worker/next-analysis`),
+runs it on Ollama with the answer forced into the CRM's JSON shape, and posts the answer back. The CRM checks the
+answer before saving it and logging it on the lead. Call data never leaves your PC/server. If Ollama is not running,
+the worker only transcribes and the calls wait ("Transcribed · AI pending") until it is back. 3 failed tries → Failed
+(Retry in the CRM).
+
+| OLLAMA_MODEL | Free RAM | Time per call (CPU) | Verdict quality |
+|---|---|---|---|
+| `qwen2.5:3b` | ~4 GB | ~10–30 s | OK for clear calls |
+| `qwen2.5:7b` (default) | ~8 GB | ~30 s–2 min | good; best free choice for Hindi/Hinglish |
+| `qwen2.5:14b` | ~16 GB | slow without GPU | better |
+
+Claude (API key on the server, paid per call) still gives the best Hinglish judgement; switch any time in the CRM.
+`OLLAMA_MODEL=off` makes this PC transcribe only.
 
 ## Setup (Linux VPS)
 
@@ -103,7 +133,9 @@ Start with `small`; switch to `medium` if the transcripts miss too much. With an
 
 ## Notes
 
-- The worker key can only fetch queued recordings and send transcripts back. It cannot read leads.
+- The worker key can only fetch queued recordings and send transcripts back. It cannot read leads. With local AI it
+  also receives the review prompt (that one lead's name, form answers, recent notes and the transcript) for a call it
+  claimed, so keep the worker PC private.
   Creating a new key in the CRM disables the old one.
 - A recording that fails is retried up to 3 times, then shown as **Failed** in the CRM with the error
   (press Retry there).

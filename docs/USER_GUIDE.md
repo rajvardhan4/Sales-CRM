@@ -43,6 +43,9 @@ Lead screen se **Call** dabao — call company SIM se jayegi aur phone khud reco
 - Sirf test karna hai? **Test only** on karke upload karo — lead par kuch nahi likha jayega.
 - Admin: **Settings → Call Recording Setup** mein company ka calling number daalo (abhi apna, baad mein naya SIM —
   bas number badal do) aur transcription worker ka key banao.
+- **AI verdict kaun deta hai:** same page par **AI verdict → Local AI (free)**. Worker PC par Ollama ka free AI
+  verdict likhta hai — koi API key nahi, koi kharcha nahi. Team ko phone/laptop par kuch install nahi karna, sirf
+  CRM website kholo. Review ke neeche likha hota hai "By local AI" ya "By Claude".
 
 ## Claude se baat karna
 Settings → **Claude Connector** → token banao → jo config dikhega wo Claude Desktop mein paste karo.

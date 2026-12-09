@@ -25,7 +25,10 @@ const MAX_ATTEMPTS = 3;
 
 // ---------------- settings (admin) ----------------
 // auto_only_leads: auto-fetched recordings whose number is not on any lead (personal calls) are dropped, not stored.
-const DEFAULT_SETTINGS = { numbers: [], keep_audio_days: 30, auto_only_leads: true };
+// ai_engine: who writes the verdict. local = Ollama on the worker PC (free, no API key); claude = Claude API
+// (needs ANTHROPIC_API_KEY); auto = Claude when the key is set, otherwise local.
+export const AI_ENGINES = ['auto', 'local', 'claude'];
+const DEFAULT_SETTINGS = { numbers: [], keep_audio_days: 30, auto_only_leads: true, ai_engine: 'auto' };
 
 async function getSetting(k, fallback = null) {
   const row = await one('SELECT v FROM app_settings WHERE k = ?', [k]);
@@ -34,6 +37,14 @@ async function getSetting(k, fallback = null) {
 }
 async function setSetting(k, v) {
   await query('INSERT INTO app_settings (k, v) VALUES (?, ?) ON DUPLICATE KEY UPDATE v = VALUES(v)', [k, JSON.stringify(v)]);
+}
+
+/** The engine that writes verdicts right now: 'local' or 'claude'. */
+export async function aiEngine() {
+  const s = await getSetting('calls', {});
+  const e = AI_ENGINES.includes(s?.ai_engine) ? s.ai_engine : 'auto';
+  if (e === 'auto') return config.ai.enabled ? 'claude' : 'local';
+  return e;
 }
 
 export async function getCallSettings() {
@@ -49,6 +60,8 @@ export async function getCallSettings() {
     worker_last_seen: seen?.at || null,
     worker_info: seen?.info || null,
     ai_enabled: config.ai.enabled,
+    ai_engine: AI_ENGINES.includes(s.ai_engine) ? s.ai_engine : 'auto',
+    ai_engine_active: await aiEngine(),
     queue: Object.fromEntries(counts.map((c) => [c.status, Number(c.n)])),
   };
 }
@@ -64,7 +77,12 @@ export async function saveCallSettings(input) {
   await setSetting('calls', {
     ...cur, numbers, keep_audio_days: input.keep_audio_days,
     auto_only_leads: input.auto_only_leads ?? cur.auto_only_leads,
+    ai_engine: input.ai_engine ?? cur.ai_engine,
   });
+  // Engine changed → calls waiting with the old engine's error (e.g. "AI is off") are picked up at once.
+  if (input.ai_engine && input.ai_engine !== (cur.ai_engine || 'auto')) {
+    await query("UPDATE call_recordings SET error = NULL, ai_attempts = 0 WHERE status = 'transcribed'");
+  }
   return getCallSettings();
 }
 
@@ -275,7 +293,7 @@ export async function retryRecording(id) {
     await query("UPDATE call_recordings SET status = 'pending', attempts = 0, error = NULL WHERE id = ?", [id]);
     return 'pending';
   }
-  await query("UPDATE call_recordings SET status = 'transcribed', error = NULL WHERE id = ?", [id]);
+  await query("UPDATE call_recordings SET status = 'transcribed', ai_attempts = 0, error = NULL WHERE id = ?", [id]);
   return 'transcribed';
 }
 

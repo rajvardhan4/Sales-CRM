@@ -167,6 +167,13 @@ function pickLeadSheet(rec, onPicked) {
   search();
 }
 
+function aiBy(by) {
+  if (!by) return null;
+  if (by === 'rule') return 'No talk on the call (no AI needed)';
+  if (by.startsWith('local')) return `By local AI${by.includes(':') ? ` (${by.slice(by.indexOf(':') + 1)})` : ''}`;
+  return 'By Claude';
+}
+
 export async function recordingView(id) {
   const r = await api(`/calls/recordings/${id}`);
   const title = r.lead_name || r.phone || 'Recording';
@@ -197,7 +204,7 @@ export async function recordingView(id) {
       bullets('Key points', a.key_points),
       bullets('Objections', a.objections),
       a.next_step ? h('div', { class: 'mt8' }, h('div', { class: 'footnote secondary' }, 'Next step'), h('b', {}, a.next_step)) : null),
-    { footer: r.activity_id ? 'Logged on the lead’s history with the follow-up date.' : r.is_test ? 'Test upload: not logged on any lead.' : r.lead_id ? '' : 'Link a lead to log this call on it.' }));
+    { footer: [aiBy(a.by), r.activity_id ? 'Logged on the lead’s history with the follow-up date.' : r.is_test ? 'Test upload: not logged on any lead.' : r.lead_id ? '' : 'Link a lead to log this call on it.'].filter(Boolean).join(' · ') }));
   }
 
   // lead link
@@ -218,7 +225,7 @@ export async function recordingView(id) {
         toast('Started again');
         rerender();
       } catch (e) { toast(e.message, 'error'); }
-    } }, h('div', { class: 'row-body' }, h('div', { class: 'row-title link' }, r.status === 'failed' ? 'Retry transcription' : 'Run AI review again'))));
+    } }, h('div', { class: 'row-body' }, h('div', { class: 'row-title link' }, r.status === 'failed' && !r.transcript ? 'Retry transcription' : 'Run AI review again'))));
   }
   f.content.append(section('Lead', list(leadRow, ...actions)));
 
@@ -283,12 +290,14 @@ export async function callSettingsView() {
   const keep = h('select', {}, [[7, '7 days'], [30, '30 days'], [90, '90 days'], [365, '1 year'], [0, 'Forever']].map(([v, l]) => h('option', { value: v }, l)));
   keep.value = String(s.keep_audio_days);
   const onlyLeads = h('input', { type: 'checkbox', checked: s.auto_only_leads });
+  const engine = h('select', {}, [['auto', 'Auto'], ['local', 'Local AI (free)'], ['claude', 'Claude']].map(([v, l]) => h('option', { value: v }, l)));
+  engine.value = s.ai_engine || 'auto';
   const save = h('button', { class: 'btn mt16', type: 'button' }, 'Save');
   save.addEventListener('click', async () => {
     const numbers = rows.map((x) => ({ number: x.num.value.trim(), label: x.label.value.trim() })).filter((x) => x.number);
     save.disabled = true;
     try {
-      await api('/calls/settings', { method: 'PUT', body: { numbers, keep_audio_days: Number(keep.value), auto_only_leads: onlyLeads.checked } });
+      await api('/calls/settings', { method: 'PUT', body: { numbers, keep_audio_days: Number(keep.value), auto_only_leads: onlyLeads.checked, ai_engine: engine.value } });
       toast('Saved');
       rerender();
     } catch (e) { toast(e.message, 'error'); } finally { save.disabled = false; }
@@ -302,6 +311,8 @@ export async function callSettingsView() {
     section('Auto-fetch', list(h('div', { class: 'field-row' }, h('label', {}, 'Only lead calls'), h('div', { class: 'grow' }),
       h('label', { class: 'switch' }, onlyLeads, h('span')))),
     { footer: 'On: recordings fetched automatically whose number is not on any lead (personal calls) are thrown away at once and never stored. Manual uploads are always kept.' }),
+    section('AI verdict', list(h('div', { class: 'field-row' }, h('label', {}, 'Made by'), engine)),
+      { footer: `Local AI: the worker PC writes the verdict with Ollama — free, no API key, call data stays on your PC (set OLLAMA_MODEL in worker/.env). Claude: better Hinglish, needs ANTHROPIC_API_KEY on the server (paid). Auto: Claude if the key is set, else Local. Now in use: ${s.ai_engine_active === 'local' ? 'Local AI' : 'Claude'}.` }),
     save,
   );
 
@@ -332,7 +343,9 @@ export async function callSettingsView() {
       h('div', { class: 'row' }, h('div', { class: 'row-body' }, h('div', { class: 'row-title' }, 'Queue'),
         h('div', { class: 'row-sub' }, `${q.pending || 0} waiting · ${(q.transcribing || 0) + (q.analyzing || 0)} working · ${q.done || 0} done · ${q.failed || 0} failed`))),
       h('div', { class: 'row' }, h('div', { class: 'row-body' }, h('div', { class: 'row-title' }, 'AI verdict'),
-        h('div', { class: 'row-sub' }, s.ai_enabled ? 'On (Claude)' : 'Off — add ANTHROPIC_API_KEY on the server. Transcripts still work.')))),
+        h('div', { class: 'row-sub' }, s.ai_engine_active === 'local'
+          ? (/ \+ \S+/.test(s.worker_info || '') ? `Local AI on the worker PC (${s.worker_info.split(' + ').pop()})` : 'Local AI — waiting for the worker with Ollama (see worker/README.md)')
+          : s.ai_enabled ? 'Claude (API key set)' : 'Claude — add ANTHROPIC_API_KEY on the server, or choose Local AI above.')))),
     { footer: 'Speech-to-text runs on your own computer with Whisper (free, no API key). Run worker/transcribe.py on an always-on PC or VPS — see worker/README.md.' }),
     keyBtn, keyBox,
     section('Automatic setup (no manual upload)', h('div', { class: 'card subhead' }, h('ol', { class: 'rec-list' },
