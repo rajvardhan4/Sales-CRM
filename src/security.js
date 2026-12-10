@@ -89,7 +89,7 @@ export async function destroySession(req, res) {
   res.clearCookie(SESSION_COOKIE, { path: '/', httpOnly: true, secure: config.isProd, sameSite: 'strict' });
 }
 
-const PUBLIC_USER_FIELDS = (u) => ({ id: u.id, name: u.name, email: u.email, role: u.role });
+const PUBLIC_USER_FIELDS = (u) => ({ id: u.id, name: u.name, email: u.email, role: u.role, temp_password: Boolean(u.temp_password) });
 
 // Loads req.user from the session cookie (if any). Does not reject — use requireAuth for that.
 export async function loadSession(req, _res, next) {

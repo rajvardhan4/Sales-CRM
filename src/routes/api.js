@@ -19,6 +19,8 @@ import { config } from '../config.js';
 import { isYmd } from '../services/time.js';
 import { askAssistant, askSchema } from '../services/assistant.js';
 import { calls } from './calls.js';
+import { mailStatus, saveMail, removeMail, MAIL_PROVIDERS } from '../services/mailer.js';
+import { requestReset, resetPassword } from '../services/password-reset.js';
 import { deleteLead, deleteCampaign, deleteUser, deleteAllData, dataCounts } from '../services/cleanup.js';
 
 export const api = express.Router();
@@ -52,7 +54,7 @@ api.post('/auth/login', loginLimiter, ah(async (req, res) => {
   const csrf = await createSession(res, r.user, req);
   req.user = { id: r.user.id };
   await audit(req, 'login', 'user', r.user.id);
-  res.json({ user: { id: r.user.id, name: r.user.name, email: r.user.email, role: r.user.role }, csrfToken: csrf });
+  res.json({ user: { id: r.user.id, name: r.user.name, email: r.user.email, role: r.user.role, temp_password: Boolean(r.user.temp_password) }, csrfToken: csrf });
 }));
 
 api.post('/auth/logout', ah(async (req, res) => {
@@ -65,6 +67,36 @@ api.get('/auth/me', (req, res) => {
   if (!req.user) return res.status(401).json({ error: 'Please sign in.' });
   res.json({ user: req.user, csrfToken: req.session.csrf });
 });
+
+// ---------- forgot password (signed out) ----------
+const forgotLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 5,
+  standardHeaders: 'draft-8',
+  legacyHeaders: false,
+  message: { error: 'Too many reset requests. Try again in 15 minutes.' },
+});
+const resetLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 10,
+  standardHeaders: 'draft-8',
+  legacyHeaders: false,
+  message: { error: 'Too many attempts. Try again in 15 minutes.' },
+});
+
+api.post('/auth/forgot', forgotLimiter, ah(async (req, res) => {
+  const b = parse(z.object({ login: z.string().trim().min(1).max(190) }).strict(), req.body);
+  await requestReset(b.login);
+  await audit(req, 'password_reset_requested', 'user', null, { email: b.login.toLowerCase() });
+  res.json({ ok: true }); // same answer whether or not the login exists
+}));
+
+api.post('/auth/reset', resetLimiter, ah(async (req, res) => {
+  const b = parse(z.object({ token: z.string().regex(/^[A-Za-z0-9_-]{43}$/, 'this link is not complete'), password: z.string().max(200) }).strict(), req.body);
+  const user = await resetPassword(b.token, b.password);
+  await audit(req, 'password_reset_done', 'user', user.id);
+  res.json({ ok: true, login: user.email });
+}));
 
 // ---------- first-run setup (only when there are no users yet) ----------
 // Lets you create the first admin from the browser on hosting without SSH. It is enabled only
@@ -139,7 +171,7 @@ api.post('/auth/password', ah(async (req, res) => {
   const row = await one('SELECT email FROM users WHERE id = ?', [req.user.id]);
   const r = await verifyLogin(row.email, body.current);
   if (!r.ok) throw new HttpError(400, 'Current password is wrong.');
-  await query('UPDATE users SET password_hash = ? WHERE id = ?', [await hashPassword(body.next), req.user.id]);
+  await query('UPDATE users SET password_hash = ?, temp_password = 0 WHERE id = ?', [await hashPassword(body.next), req.user.id]);
   // sign out every other session
   await query('DELETE FROM sessions WHERE user_id = ? AND id <> ?', [req.user.id, req.session.id]);
   await audit(req, 'password_changed', 'user', req.user.id);
@@ -410,7 +442,7 @@ api.patch('/users/:id', requireRole('admin'), ah(async (req, res) => {
   if (b.password) {
     const weak = validatePasswordStrength(b.password);
     if (weak) throw new HttpError(400, weak);
-    sets.push('password_hash = ?', 'failed_logins = 0', 'locked_until = NULL');
+    sets.push('password_hash = ?', 'temp_password = 0', 'failed_logins = 0', 'locked_until = NULL');
     params.push(await hashPassword(b.password));
   }
   if (sets.length) await query(`UPDATE users SET ${sets.join(', ')} WHERE id = ?`, [...params, id]);
@@ -420,6 +452,27 @@ api.patch('/users/:id', requireRole('admin'), ah(async (req, res) => {
   }
   await audit(req, 'user_updated', 'user', id, { fields: Object.keys(b).filter((k) => k !== 'password'), password_reset: Boolean(b.password) });
   res.json({ ok: true });
+}));
+
+// ---------- password reset email (admin) ----------
+api.get('/mail', requireRole('admin'), ah(async (_req, res) => res.json(await mailStatus())));
+
+api.put('/mail', requireRole('admin'), ah(async (req, res) => {
+  const b = parse(z.object({
+    provider: z.enum(Object.keys(MAIL_PROVIDERS)),
+    user: z.string().trim().toLowerCase().email().max(190),
+    to: z.string().trim().toLowerCase().email().max(190),
+    password: z.string().max(200).optional(),
+  }).strict(), req.body);
+  await saveMail(b);
+  await audit(req, 'reset_mail_saved', 'settings', null, { provider: b.provider });
+  res.json(await mailStatus());
+}));
+
+api.delete('/mail', requireRole('admin'), ah(async (req, res) => {
+  await removeMail();
+  await audit(req, 'reset_mail_removed', 'settings');
+  res.json(await mailStatus());
 }));
 
 // ---------- permanent deletes (admin) ----------

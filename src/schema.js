@@ -212,4 +212,20 @@ export const migrations = [
       ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
     ],
   },
+  {
+    id: 6,
+    name: 'password reset links + temporary-password flag',
+    statements: [
+      `CREATE TABLE IF NOT EXISTS password_resets (
+        token_hash CHAR(64) NOT NULL PRIMARY KEY,
+        user_id INT UNSIGNED NOT NULL,
+        expires_at DATETIME NOT NULL,
+        used_at DATETIME NULL,
+        created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        KEY idx_password_resets_user (user_id, created_at),
+        CONSTRAINT fk_password_resets_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+      'ALTER TABLE users ADD COLUMN temp_password TINYINT(1) NOT NULL DEFAULT 0 AFTER password_hash',
+    ],
+  },
 ];

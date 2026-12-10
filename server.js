@@ -13,6 +13,7 @@ import { worker } from './src/routes/worker.js';
 import { sweepRecordings } from './src/services/call-analysis.js';
 import { tickCalls } from './src/services/call-pipeline.js';
 import { cleanupOldAudio } from './src/services/calls.js';
+import { ensureEnvAdmin } from './src/services/admin-login.js';
 import { HttpError } from './src/services/leads.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -111,6 +112,7 @@ app.use((err, req, res, _next) => {
 
 async function start() {
   await migrate();
+  await ensureEnvAdmin().catch((e) => console.error('Admin login from the environment failed:', e.message));
   // Background jobs for call recordings: AI step for transcribed calls, and old-audio cleanup.
   setInterval(() => sweepRecordings().catch((e) => console.error('sweepRecordings', e)), 2 * 60_000).unref();
   // Google Drive folder → new recordings; online (Groq) transcription. Every 2 min, first run after 20 s.

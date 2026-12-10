@@ -15,6 +15,7 @@ export async function settingsView() {
   f.content.append(
     h('div', { class: 'list mt8' }, h('div', { class: 'row with-avatar' }, avatar(u.name),
       h('div', { class: 'row-body' }, h('div', { class: 'title3' }, u.name), h('div', { class: 'row-sub' }, `${u.email} · ${u.role}`)))),
+    ...(u.temp_password ? [h('div', { class: 'notice mt12' }, 'You are using a temporary password. Change it now in Change Password.')] : []),
     section(null, list(
       linkRow('#/settings/connector', 'sparkles', 'bg-purple', 'Claude Connector'),
       linkRow('#/settings/password', 'lock', 'bg-gray', 'Change Password'),
@@ -27,6 +28,7 @@ export async function settingsView() {
       linkRow('#/campaigns', 'megaphone', 'bg-blue', 'Campaigns'),
       linkRow('#/settings/users', 'people', 'bg-orange', isAdmin() ? 'Team & Access' : 'Team'),
       isAdmin() ? linkRow('#/settings/calls', 'phone', 'bg-teal', 'Call Recording Setup') : null,
+      isAdmin() ? linkRow('#/settings/mail', 'mail', 'bg-blue', 'Password Reset Email') : null,
       isAdmin() ? linkRow('#/settings/audit', 'shield', 'bg-indigo', 'Security Log') : null,
     )));
   }
@@ -76,6 +78,7 @@ export async function passwordView() {
     btn.disabled = true;
     try {
       await api('/auth/password', { method: 'POST', body: { current: cur.value, next: n1.value } });
+      state.user.temp_password = false;
       toast('Password changed. Other devices were signed out.');
       cur.value = n1.value = n2.value = '';
     } catch (e) { toast(e.message, 'error'); } finally { btn.disabled = false; }
@@ -84,6 +87,46 @@ export async function passwordView() {
     h('div', { class: 'field-row' }, h('label', {}, 'Current'), passwordField(cur)),
     h('div', { class: 'field-row' }, h('label', {}, 'New'), passwordField(n1)),
     h('div', { class: 'field-row' }, h('label', {}, 'Verify'), passwordField(n2)))), btn);
+  return f.el;
+}
+
+export async function mailView() {
+  const f = frame({ title: 'Reset Email', back: { href: '#/settings', label: 'Settings' } });
+  const m = await api('/mail');
+  const to = h('input', { id: 'mail-to', type: 'email', value: m.to, placeholder: 'you@gmail.com', autocapitalize: 'none', autocomplete: 'off' });
+  const provider = h('select', { id: 'mail-provider' }, h('option', { value: 'gmail' }, 'Gmail'), h('option', { value: 'hostinger' }, 'Hostinger Email'));
+  provider.value = m.provider;
+  const user = h('input', { id: 'mail-user', type: 'email', value: m.user, placeholder: 'sender@gmail.com', autocapitalize: 'none', autocomplete: 'off' });
+  const pw = h('input', { id: 'mail-pw', type: 'password', autocomplete: 'off', placeholder: m.connected ? 'Empty = keep' : 'App password' });
+  const btn = h('button', { class: 'btn mt16', type: 'button' }, 'Save & Send Test Email');
+  btn.addEventListener('click', async () => {
+    btn.disabled = true;
+    try {
+      const body = { provider: provider.value, user: user.value.trim(), to: to.value.trim() };
+      if (pw.value) body.password = pw.value;
+      await api('/mail', { method: 'PUT', body });
+      toast('Saved. Check your inbox for the test email.');
+      rerender();
+    } catch (e) { toast(e.message, 'error'); } finally { btn.disabled = false; }
+  });
+  f.content.append(
+    m.connected ? h('div', { class: 'notice blue mt8' }, `On. Reset links go to ${m.to}.`)
+      : h('div', { class: 'notice mt8' }, m.needs_password ? 'Off: the saved mailbox password cannot be read any more. Enter it again.' : 'Off. "Forgot password?" cannot send emails yet.'),
+    ...(m.last_error ? [h('div', { class: 'notice mt12' }, `Last email failed (${relTime(m.last_at)}): ${m.last_error}`)] : []),
+    section('Where links arrive', list(h('div', { class: 'field-row' }, h('label', { for: 'mail-to' }, 'Send to'), to)),
+      { footer: 'Reset links for the whole team arrive here, so you decide who gets a new password.' }),
+    section('Mailbox that sends them', list(
+      h('div', { class: 'field-row' }, h('label', { for: 'mail-provider' }, 'Type'), provider),
+      h('div', { class: 'field-row' }, h('label', { for: 'mail-user' }, 'Email'), user),
+      h('div', { class: 'field-row' }, h('label', { for: 'mail-pw' }, 'Password'), passwordField(pw))),
+    { footer: 'Gmail: turn on 2-Step Verification, then create an App Password at myaccount.google.com/apppasswords and paste its 16 letters. It can be the same address as above. Stored encrypted.' }),
+    btn);
+  if (m.connected || m.needs_password) {
+    f.content.append(section(null, list(h('button', { class: 'row danger', type: 'button', onClick: async () => {
+      if (!(await confirmAction('Turn off password reset emails?', 'Turn Off'))) return;
+      try { await api('/mail', { method: 'DELETE' }); toast('Turned off'); rerender(); } catch (e) { toast(e.message, 'error'); }
+    } }, h('div', { class: 'row-body' }, h('div', { class: 'row-title' }, 'Turn Off'))))));
+  }
   return f.el;
 }
 

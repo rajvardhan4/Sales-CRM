@@ -26,14 +26,36 @@ function authCard(title, subtitle, fields, buttonLabel, onSubmit, footer) {
       footer || null));
 }
 
-export function loginView(onSignedIn) {
-  return authCard('Sales Pipeline', 'Sign in to continue', [
+export function loginView(onSignedIn, { onForgot, note } = {}) {
+  return authCard('Sales Pipeline', note || 'Sign in to continue', [
     h('input', { class: 'input', name: 'email', type: 'text', inputmode: 'email', placeholder: 'Email or username', autocomplete: 'username', required: true, autocapitalize: 'none', spellcheck: 'false' }),
     passwordField(h('input', { class: 'input', name: 'password', type: 'password', placeholder: 'Password', autocomplete: 'current-password', required: true })),
   ], 'Sign In', async (fd) => {
     const data = await api('/auth/login', { method: 'POST', body: { email: fd.get('email'), password: fd.get('password') } });
     await onSignedIn(data);
-  }, h('p', { class: 'footnote secondary center mt12' }, 'Forgot your password? Ask your admin to reset it.'));
+  }, h('button', { class: 'btn plain mt12', type: 'button', onClick: onForgot }, 'Forgot password?'));
+}
+
+export function forgotView(onBack) {
+  const done = h('p', { class: 'subhead center mt16', role: 'status' });
+  return authCard('Forgot Password', 'Enter your login. A reset link goes to your admin’s email.', [
+    h('input', { class: 'input', name: 'login', type: 'text', inputmode: 'email', placeholder: 'Email or username', autocomplete: 'username', required: true, autocapitalize: 'none', spellcheck: 'false' }),
+  ], 'Send Reset Link', async (fd) => {
+    done.textContent = '';
+    await api('/auth/forgot', { method: 'POST', body: { login: fd.get('login') } });
+    done.textContent = 'If this login exists, the link is on its way. It works for 30 minutes. Check Spam too.';
+  }, h('div', {}, done, h('button', { class: 'btn plain mt12', type: 'button', onClick: onBack }, 'Back to Sign In')));
+}
+
+export function resetView(token, onDone, onBack) {
+  const pw = (name, placeholder) => passwordField(h('input', { class: 'input', name, type: 'password', placeholder, autocomplete: 'new-password', required: true, minlength: '10' }));
+  return authCard('New Password', 'At least 10 characters, with letters and numbers.', [
+    pw('password', 'New password'), pw('again', 'Repeat new password'),
+  ], 'Set Password', async (fd) => {
+    if (fd.get('password') !== fd.get('again')) throw new Error('The two passwords do not match.');
+    const r = await api('/auth/reset', { method: 'POST', body: { token, password: fd.get('password') } });
+    onDone(r.login);
+  }, h('button', { class: 'btn plain mt12', type: 'button', onClick: onBack }, 'Back to Sign In'));
 }
 
 export function setupView(onSignedIn, enabled) {

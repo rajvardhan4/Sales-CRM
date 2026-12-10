@@ -225,7 +225,7 @@ Deployment: **see `docs/DEPLOY_HOSTINGER.md`.**
 
 ## 6. Security (what is in place — do not weaken)
 
-- Passwords: bcrypt cost 12, min 10 chars with letters + numbers; account lock 15 min after 8 failures; login rate limit 10/15 min/IP; constant-time login for unknown emails.
+- Passwords: bcrypt cost 12, min 10 chars with letters + numbers (only exception: the temporary `ADMIN_PASSWORD` env value, 8+, which shows a "change it" notice); account lock 15 min after 8 failures; login rate limit 10/15 min/IP; constant-time login for unknown emails.
 - Sessions: random 256-bit token in `HttpOnly; SameSite=Strict; Secure` cookie (`__Host-` prefix in prod); **only SHA-256 hash stored**; 7-day expiry; password change / role change / disable kills sessions.
 - CSRF: per-session token required in `X-CSRF-Token` on every write + Origin check.
 - MCP/API tokens: `crm_` + 256-bit random, **only SHA-256 stored**, shown once, revocable, max 10 per user, revoked automatically when a user is disabled; MCP rate limit 120/min.
@@ -252,7 +252,12 @@ Deployment: **see `docs/DEPLOY_HOSTINGER.md`.**
   never returned to the browser (only the last 4 chars / the service-account email). Drive access is read-only and
   only to the one folder shared with the service account; in production the key's `token_uri` must be Google's.
   Drive downloads are size-capped while streaming. Audio + transcripts go to Groq only when the online engine is used.
-- First admin: CLI `npm run create-admin`, or browser setup that works **only** while no users exist **and** `SETUP_TOKEN` (16+ chars) is set.
+- Forgot password: same answer for known/unknown logins and the email is sent after the answer; 5 requests/15 min/IP and
+  3 links/hour/member; token 256-bit, only SHA-256 stored, single use, 30 min; link built from `APP_ORIGIN` (never the
+  Host header) with the token in the `#` part; a reset signs the member out everywhere. All links go to the one admin
+  inbox. Mailbox password stored encrypted; only fixed mail providers (no free host field).
+- `ADMIN_LOGIN`/`ADMIN_PASSWORD` env: applied once per value (`app_settings.env_admin` keeps a bcrypt hash of it), audited.
+- First admin: those two env values, CLI `npm run create-admin`, or browser setup that works **only** while no users exist **and** `SETUP_TOKEN` (16+ chars) is set.
 
 ---
 
@@ -328,6 +333,11 @@ Done:
       (server also requires `confirm: 'DELETE'`). Local sheet data cleared on the owner's request (JSON backup in the
       git-ignored `data/backups/`); the owner imports the sheet again on the live site.
 
+- [x] **Admin login from env + Forgot password by email** (2026-12-10): tested locally on a separate MySQL with a fake mail
+      server (first start, redeploy keeps the in-app password, new env value = recovery, cut-off value ignored, unknown
+      login, single-use link, sessions ended); unit 20/20, smoke test passed, screens checked at 375px. **Not yet tested
+      with real Gmail or on the live site** (Hostinger must allow outgoing port 465).
+
 Next (in priority order):
 1. Deploy to Hostinger (follow `docs/DEPLOY_HOSTINGER.md`), create admin, import the 3 tabs, add telecallers.
 2. Connect Claude Desktop for the boss using a token (Settings → Claude Connector).
@@ -350,7 +360,7 @@ Next (in priority order):
 Known limitations:
 - Auto-assign handles 200 leads per tap.
 - Reports group by ad/adset/platform; no spend/CPL yet (needs Meta Ads API).
-- No email/password-reset flow (admin resets passwords in Team).
+- Reset emails need a mailbox connected in Settings → Password Reset Email (Gmail App Password or Hostinger Email).
 - Call recordings: phones store recordings in brand-specific places and names; numbers saved only as a contact name
   (no digits in the file name) cannot be matched automatically — link them by hand or type the number on upload.
 - The worker processes one recording at a time; run a second copy on another machine for more throughput.
@@ -452,3 +462,8 @@ My task for you now: <DESCRIBE THE TASK HERE>
 - **2026-12-10** — Admin-only permanent deletes (`src/services/cleanup.js`; `DELETE /api/leads/:id`, `/campaigns/:id`,
   `/users/:id`, `POST /api/data/delete-all`), all audited; `drive_files` rows stay so deleted calls are not fetched
   again. Smoke test cleans up after itself. `docs/COMPANY_SETUP.md` rewritten from the real phone setup.
+- **2026-12-10** — **Admin login from env + forgot password.** `src/services/admin-login.js` (`ADMIN_LOGIN`, `ADMIN_PASSWORD`),
+  `src/services/mailer.js` (nodemailer; Gmail / Hostinger), `src/services/password-reset.js`, migration 6 (`password_resets`,
+  `users.temp_password`). Routes `POST /api/auth/forgot`, `POST /api/auth/reset`, `GET/PUT/DELETE /api/mail` (admin).
+  UI: Forgot password on the sign-in page, `#/reset/<token>`, Settings → Password Reset Email. Live site moved to the
+  `kind-saddlebrown-grasshopper-03` Hostinger domain.

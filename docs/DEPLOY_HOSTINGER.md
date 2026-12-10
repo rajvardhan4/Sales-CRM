@@ -39,6 +39,14 @@ Hostinger panel labels change from time to time — if a button is named slightl
 6. Deploy / Start.
 
 ### 3. First admin
+- **Easiest:** set `ADMIN_LOGIN` (email or username) and `ADMIN_PASSWORD` (8+ characters, letters + numbers; write it in
+  `"quotes"` if it contains `#`) in the environment variables and redeploy/restart. Sign in, then change the password in
+  Settings → Change Password. Redeploys never overwrite a password changed in the app.
+- **Locked out later?** Put a *different* `ADMIN_PASSWORD` and restart: that login works again with it.
+- **Forgot password by email:** Settings → Password Reset Email → Gmail address + App Password → *Save & Send Test Email*.
+  All reset links go to that one admin inbox. `APP_ORIGIN` must be the live address, because the links use it.
+
+Other ways:
 - Open `https://crm.yourdomain.com` → it shows **Create Admin** → enter the `SETUP_TOKEN`, your name, email, password.
 - Then **remove `SETUP_TOKEN`** from the environment and restart. (Setup is also impossible once any user exists.)
 - Alternative with SSH: `npm run create-admin -- --email you@company.com --name "Your Name"`

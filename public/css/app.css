@@ -452,6 +452,7 @@ button.card:active { transform: scale(0.98); }
 }
 .btn:active { transform: scale(0.98); opacity: 0.85; }
 .btn:disabled { opacity: 0.4; cursor: default; }
+.btn.plain { background: none; color: var(--blue); }
 .btn.tinted { background: color-mix(in srgb, var(--blue) 15%, transparent); color: var(--blue); }
 .btn.gray { background: var(--fill); color: var(--blue); }
 .btn.danger { background: color-mix(in srgb, var(--red) 15%, transparent); color: var(--red); }

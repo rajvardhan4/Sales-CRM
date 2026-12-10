@@ -1,7 +1,7 @@
 // App shell: session bootstrap, hash router, tab bar (phone) / sidebar (desktop).
 import { api, state, loadMeta, setUnauthorizedHandler, isManager, isAdmin } from './api.js';
 import { h, icon, toast, spinner, avatar } from './ui.js';
-import { loginView, setupView } from './views/auth.js';
+import { loginView, forgotView, resetView, setupView } from './views/auth.js';
 import { homeView } from './views/home.js';
 import { leadsView } from './views/leads.js';
 import { leadView } from './views/lead.js';
@@ -9,7 +9,7 @@ import { reportsView } from './views/reports.js';
 import { askView } from './views/ask.js';
 import { importView } from './views/import.js';
 import { campaignsView } from './views/campaigns.js';
-import { settingsView, usersView, connectorView, passwordView, auditView } from './views/settings.js';
+import { settingsView, usersView, connectorView, passwordView, mailView, auditView } from './views/settings.js';
 import { recordingsView, recordingView, callSettingsView } from './views/calls.js';
 
 const root = document.getElementById('root');
@@ -28,6 +28,7 @@ const routes = [
   [/^\/settings\/users$/, () => usersView()],
   [/^\/settings\/connector$/, () => connectorView()],
   [/^\/settings\/password$/, () => passwordView()],
+  [/^\/settings\/mail$/, () => mailView()],
   [/^\/settings\/audit$/, () => auditView()],
   [/^\/calls$/, (_m, q) => recordingsView(q)],
   [/^\/calls\/(\d+)$/, (m) => recordingView(Number(m[1]))],
@@ -138,13 +139,30 @@ export async function onSignedIn(data) {
   if (!location.hash || location.hash === '#/' || location.hash === '#/login') location.hash = '/home';
   render();
   refreshCounts();
+  if (data.user.temp_password) toast('You are using a temporary password. Change it in Settings → Change Password.');
+}
+
+// A reset link from the email: #/reset/<token>. The token is taken out of the address bar at once.
+function openResetLink() {
+  const m = location.hash.match(/^#\/reset\/([A-Za-z0-9_-]+)$/);
+  if (!m) return false;
+  history.replaceState(null, '', location.pathname);
+  state.user = null;
+  state.csrf = null;
+  shell = null;
+  root.replaceChildren(resetView(m[1], (login) => showLogin(`Password changed for ${login}. Sign in now.`), () => boot()));
+  return true;
+}
+
+function showLogin(note) {
+  root.replaceChildren(loginView(onSignedIn, { note, onForgot: () => root.replaceChildren(forgotView(() => showLogin())) }));
 }
 
 export function signedOut() {
   state.user = null;
   state.csrf = null;
   shell = null;
-  root.replaceChildren(loginView(onSignedIn));
+  showLogin();
 }
 
 setUnauthorizedHandler(() => {
@@ -153,11 +171,13 @@ setUnauthorizedHandler(() => {
 });
 
 window.addEventListener('hashchange', () => {
+  if (openResetLink()) return;
   render();
   if (state.user) refreshCounts();
 });
 
 async function boot() {
+  if (openResetLink()) return;
   try {
     const me = await api('/auth/me');
     await onSignedIn(me);
