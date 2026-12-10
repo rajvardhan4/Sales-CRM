@@ -11,7 +11,7 @@ import {
   listRecordings, getRecording, audioPath, assignLead, retryRecording, deleteRecording, listContacts, forgetContact,
 } from '../services/calls.js';
 import { processRecording, logRecordingOnLead } from '../services/call-analysis.js';
-import { connectDrive, disconnectDrive, tickCalls, listSkipped, takeSkipped } from '../services/call-pipeline.js';
+import { connectDrive, disconnectDrive, tickCalls, listSkipped, takeSkipped, dismissSkipped } from '../services/call-pipeline.js';
 import { checkGroqKey } from '../services/online-ai.js';
 
 const kick = () => tickCalls().catch((e) => console.error('tickCalls', e));
@@ -100,6 +100,13 @@ calls.post('/skipped', requireRole('admin'), ah(async (req, res) => {
   await audit(req, 'recording_take_skipped', 'call_recording', rid, { lead_id: body.lead_id });
   kick();
   res.json({ id: rid, remembered });
+}));
+
+calls.post('/skipped/dismiss', requireRole('admin'), ah(async (req, res) => {
+  const { file_ids } = parse(z.object({ file_ids: z.array(z.string().regex(/^[A-Za-z0-9_-]{5,128}$/)).min(1).max(50) }).strict(), req.body);
+  const removed = await dismissSkipped(file_ids);
+  await audit(req, 'recordings_dismissed', 'drive_file', null, { count: removed });
+  res.json({ removed });
 }));
 
 calls.post('/check-now', ah(async (_req, res) => {

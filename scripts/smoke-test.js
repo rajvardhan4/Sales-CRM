@@ -152,7 +152,7 @@ const init = await mcp(tok.data.token, 'initialize', { protocolVersion: '2025-06
 ok(init.status === 200 && init.data.result?.serverInfo?.name === 'sales-pipeline-crm', 'MCP initialize');
 const tools = await mcp(tok.data.token, 'tools/list', {}, 2);
 const names = (tools.data.result?.tools || []).map((t) => t.name);
-ok(names.length === 10 && names.includes('pipeline_summary') && names.includes('log_activity'), `MCP lists 10 tools (${names.join(', ')})`);
+ok(names.length === 11 && names.includes('pipeline_summary') && names.includes('log_activity'), `MCP lists 11 tools (${names.join(', ')})`);
 const ps = await mcp(tok.data.token, 'tools/call', { name: 'pipeline_summary', arguments: { campaign_id: campaignId } }, 3);
 const psData = JSON.parse(ps.data.result?.content?.[0]?.text || '{}');
 ok(psData.total_leads === 3 && psData.called === 1, 'MCP pipeline_summary returns real numbers');

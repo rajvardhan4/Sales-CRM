@@ -370,7 +370,10 @@ Done:
 - [x] **Admin Hot/Warm/Cold limits, faster app, UI pass** (2026-12-10): limits tested through the API (bad values 400, caller 403, list/home/
       reports/Ask AI/MCP use them); 17 screens without sideways scroll at 320/375/768/1024 px, light + dark; production mode checked locally.
       Live finding: Hostinger's CDN rewrites /js and /css to `max-age=604800`, so old screens stayed up to 7 days after a deploy; versioned
-      addresses fix that. **Check after the next deploy** that the live page links `/v/<hash>/…`.
+      addresses fix that. Live since 2026-12-10 (`dfaf07f`): `/v/<hash>/` served, CDN HIT, 12 screens open without errors.
+- [x] **Due now, skipped-call delete, Ask AI layout** (2026-12-10): Today's "Due now" = follow-ups due + leads tried but not reached
+      (`view=due`: stage attempted, last outcome no answer/busy/switched off, or Call button pressed 10+ min ago without a recording), also for
+      attempted leads with a later call-back date; Home and the tab badge use the same list. Tested with made-up data and the real Groq key.
 
 Next (in priority order):
 1. Deploy to Hostinger (follow `docs/DEPLOY_HOSTINGER.md`), create admin, import the 3 tabs, add telecallers.
@@ -515,3 +518,8 @@ My task for you now: <DESCRIBE THE TASK HERE>
   never hard-code 70/50 again, use `scoreLevels()` / `state.meta.scoreLevels`. **Speed:** versioned static files (`src/static-app.js`), meta comes
   with `/auth/me`, parallel queries, list queries without form answers, page stays until the next is ready, back keeps the scroll position.
   **UI:** two-column lead page and extra list columns on wide screens, larger touch targets, small-phone and tablet rules, sheets close on navigation.
+- **2026-12-10** — Owner feedback round: **delete** for "Calls not linked to a lead" (`POST /api/calls/skipped/dismiss`, admin, audited; only marks
+  `drive_files.status = 'dismissed'`, Drive is read-only). Call Recordings filters change the list **in place** (`replaceHash()` in `app.js`; use it for
+  filters instead of `navigate()`, which loads the page again and scrolls to the top). New list view `due` and tool `contact_log` ("kis kis se baat hui").
+  **Ask AI**: always Hinglish, never Devanagari (prompt + `romanizeTranscript` as a safety net), fixed layout (`LAYOUT` in `assistant.js`, drawn by
+  `public/js/answer.js` + `ask.js`), tool times already in India time (`localTimes`). No new environment variables, no new migration.

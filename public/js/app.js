@@ -58,6 +58,12 @@ export function navigate(path) {
   else render();
 }
 
+/** Change the address without loading the page again (filters): the page stays where it is. */
+export function replaceHash(path) {
+  history.replaceState(null, '', `#${path}`);
+  shownHash = `#${path}`;
+}
+
 function parseHash() {
   const raw = location.hash.replace(/^#/, '') || '/home';
   const [path, qs] = raw.split('?');
@@ -144,7 +150,7 @@ async function refreshCounts({ maxAge = 0 } = {}) {
   if (Date.now() - countsAt < maxAge) return;
   countsAt = Date.now();
   try {
-    const r = await api('/leads', { query: { view: 'followups', limit: 1 } });
+    const r = await api('/leads', { query: { view: 'due', limit: 1 } });
     counts.today = r.total;
     updateNav();
   } catch { countsAt = 0; }

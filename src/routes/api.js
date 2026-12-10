@@ -194,12 +194,12 @@ api.get('/dashboard', ah(async (req, res) => {
   const [summary, today, followups, perDay, ads, hot] = await Promise.all([
     pipelineSummary(req.user, q),
     teamActivity(req.user),
-    listLeads(req.user, { view: 'followups', limit: 8, campaign_id: q.campaign_id }),
+    listLeads(req.user, { view: 'due', limit: 8, campaign_id: q.campaign_id }),
     leadsPerDay(req.user, { days: 30, campaign_id: q.campaign_id }),
     campaignReport(req.user, { campaign_id: q.campaign_id, group_by: 'ad_name' }),
     listLeads(req.user, { view: 'hot', limit: 5, campaign_id: q.campaign_id }),
   ]);
-  res.json({ summary, today, followups: followups.leads, followupsTotal: followups.total, hot: hot.leads, perDay, ads });
+  res.json({ summary, today, followups: followups.leads, followupsTotal: followups.total, dueTotal: followups.due_total, hot: hot.leads, perDay, ads });
 }));
 
 api.get('/reports', ah(async (req, res) => {
@@ -220,7 +220,7 @@ const leadListQuery = z.object({
   campaign_id: z.coerce.number().int().positive().optional(),
   owner: z.string().max(20).optional(),
   score_label: z.enum(['hot', 'warm', 'cold']).optional(),
-  view: z.enum(['followups', 'untouched', 'hot']).optional(),
+  view: z.enum(['due', 'followups', 'untouched', 'hot']).optional(),
   sort: z.enum(['recent', 'oldest', 'score', 'followup', 'contacted']).optional(),
   from: ymd.optional(),
   to: ymd.optional(),

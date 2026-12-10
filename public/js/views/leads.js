@@ -1,8 +1,8 @@
 import { api, state, isManager, loadMeta, stageLabel } from '../api.js';
 import { h, icon, emptyState, openSheet, spinner, fmtNum, toast } from '../ui.js';
-import { frame, list } from './frame.js';
-import { leadRow } from './components.js';
-import { navigate } from '../app.js';
+import { frame, list, section } from './frame.js';
+import { leadRow, dueTitle } from './components.js';
+import { navigate, replaceHash } from '../app.js';
 
 const PAGE = 40;
 const loaded = new Map(); // list address → how many rows were open, so "back" shows the same ones
@@ -11,7 +11,7 @@ export async function leadsView({ mode, q, back = false }) {
   const isToday = mode === 'today';
   const filters = {
     q: q.q || '',
-    view: isToday ? 'followups' : q.view || '',
+    view: isToday ? (['untouched', 'hot'].includes(q.view) ? q.view : 'due') : q.view || '',
     stage: q.stage || '',
     campaign_id: q.campaign_id || '',
     owner: q.owner || '',
@@ -23,7 +23,7 @@ export async function leadsView({ mode, q, back = false }) {
   const exportBtn = isManager() && !isToday ? h('button', { class: 'nav-btn', type: 'button', 'aria-label': 'Export CSV' }, icon('download')) : null;
   const f = frame({
     title: isToday ? 'Today' : 'Leads',
-    subtitle: isToday ? 'Follow-ups due today and overdue' : null,
+    subtitle: isToday ? 'Follow-ups due, and leads not connected yet' : null,
     right: h('div', { class: 'hstack' }, exportBtn, isToday ? null : filterBtn),
     wide: true,
   });
@@ -34,7 +34,7 @@ export async function leadsView({ mode, q, back = false }) {
   const more = h('button', { class: 'btn small gray load-more', type: 'button', hidden: true }, 'Load more');
 
   const quick = isToday
-    ? [['followups', 'Due now'], ['untouched', 'Never contacted'], ['hot', 'Hot']]
+    ? [['due', 'Due now'], ['untouched', 'Never contacted'], ['hot', 'Hot']]
     : [['', 'All'], ['untouched', 'Not contacted'], ['followups', 'Follow-ups'], ['hot', 'Hot']];
   const pills = h('div', { class: 'pills' });
   function drawPills() {
@@ -70,6 +70,7 @@ export async function leadsView({ mode, q, back = false }) {
   let total = 0;
   let seq = 0;
   let rowsList = null;
+  let group = null;
   let address = location.hash;
 
   async function load(reset, first = PAGE) {
@@ -78,28 +79,41 @@ export async function leadsView({ mode, q, back = false }) {
       offset = 0;
       listWrap.classList.add('stale'); // keep the old rows, dimmed, until the new ones are here
       if (!listWrap.firstChild) listWrap.replaceChildren(spinner());
-      const qs = new URLSearchParams(Object.entries(filters).filter(([k, v]) => v && !(isToday && k === 'view' && v === 'followups')));
+      const qs = new URLSearchParams(Object.entries(filters).filter(([k, v]) => v && !(isToday && k === 'view' && v === 'due')));
       address = `#/${isToday ? 'today' : 'leads'}${qs.toString() ? `?${qs}` : ''}`;
-      history.replaceState(null, '', address);
+      replaceHash(address.slice(1));
     }
     try {
       const r = await api('/leads', { query: { ...filters, limit: reset ? first : PAGE, offset } });
       if (my !== seq) return;
       listWrap.classList.remove('stale');
       total = r.total;
-      countEl.textContent = `${fmtNum(total)} lead${total === 1 ? '' : 's'}`;
+      countEl.textContent = filters.view === 'due' && total
+        ? `${fmtNum(r.due_total)} follow-up${r.due_total === 1 ? '' : 's'} due · ${fmtNum(total - r.due_total)} not connected`
+        : `${fmtNum(total)} lead${total === 1 ? '' : 's'}`;
       if (reset) {
         if (!r.leads.length) {
-          listWrap.replaceChildren(isToday && filters.view === 'followups'
-            ? emptyState('checkCircle', 'All caught up', 'No follow-ups due. Pick "Never contacted" to start fresh calls.')
+          listWrap.replaceChildren(isToday && filters.view === 'due'
+            ? emptyState('checkCircle', 'All caught up', 'No follow-ups due and nobody left to try again. Pick "Never contacted" to start fresh calls.')
             : emptyState('search', 'No leads', 'Try a different search or filter.'));
           more.hidden = true;
           return;
         }
         rowsList = list();
+        group = null;
         listWrap.replaceChildren(rowsList);
       }
-      for (const l of r.leads) rowsList.append(leadRow(l, { showFollowup: filters.view === 'followups' }));
+      for (const l of r.leads) {
+        if (l.due_group && l.due_group !== group) { // "Due now" has two parts, each with its own title
+          const part = list();
+          const box = section(dueTitle(l.due_group, l.due_group === 'followup' ? r.due_total : total - r.due_total), part);
+          if (group) listWrap.append(box);
+          else listWrap.replaceChildren(box);
+          group = l.due_group;
+          rowsList = part;
+        }
+        rowsList.append(leadRow(l, { showFollowup: ['followups', 'due'].includes(filters.view) }));
+      }
       offset += r.leads.length;
       loaded.set(address, offset);
       more.hidden = offset >= total;

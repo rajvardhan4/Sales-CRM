@@ -1,7 +1,7 @@
 import { api, state, isManager } from '../api.js';
 import { h, icon, fmtNum, emptyState } from '../ui.js';
 import { frame, section, list } from './frame.js';
-import { leadRow } from './components.js';
+import { leadRow, dueTitle } from './components.js';
 
 function greeting() {
   const hr = Number(new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', hour: 'numeric', hour12: false }));
@@ -31,7 +31,7 @@ export async function homeView() {
   }
 
   f.content.append(h('div', { class: 'grid stats mt8' },
-    stat('Due today', s.followups_due_today, 'bg-red', 'clock', '#/today'),
+    stat('Due now', d.followupsTotal, 'bg-red', 'clock', '#/today'),
     stat('Not contacted', s.untouched, 'bg-orange', 'tray', '#/leads?view=untouched'),
     stat('Hot leads', s.hot_open, 'bg-pink', 'flame', '#/leads?view=hot'),
     stat('Total leads', s.total_leads, 'bg-blue', 'people', '#/leads'),
@@ -72,10 +72,11 @@ export async function homeView() {
   const left = h('div');
   const right = h('div');
 
-  left.append(section(`Follow-ups due (${d.followupsTotal})`, d.followups.length
-    ? list(...d.followups.map((l) => leadRow(l, { showFollowup: true })))
-    : h('div', { class: 'card subhead secondary' }, 'Nothing due. Nice work! 🎉'),
-  { action: d.followupsTotal > d.followups.length ? h('a', { href: '#/today' }, 'See all') : null }));
+  const due = ['followup', 'not_connected'].map((g) => [g, d.followups.filter((l) => l.due_group === g)]).filter(([, rows]) => rows.length);
+  const dueOf = { followup: d.dueTotal, not_connected: d.followupsTotal - d.dueTotal };
+  const seeAll = d.followupsTotal > d.followups.length ? h('a', { href: '#/today' }, 'See all') : null;
+  left.append(...due.map(([g, rows], i) => section(dueTitle(g, dueOf[g]), list(...rows.map((l) => leadRow(l, { showFollowup: true }))), { action: i ? null : seeAll })));
+  if (!due.length) left.append(section('Due now', h('div', { class: 'card subhead secondary' }, 'Nothing due. Nice work! 🎉')));
 
   if (d.hot.length) {
     left.append(section('Hottest open leads', list(...d.hot.map((l) => leadRow(l))), { action: h('a', { href: '#/leads?view=hot' }, 'See all') }));

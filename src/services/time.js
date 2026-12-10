@@ -33,6 +33,14 @@ export function dateRange(fromYmd, toYmd) {
   return { start, end };
 }
 
+/** JSON.stringify replacer for the AI: UTC times → "2026-12-10 5:26 pm" in the app timezone, so it never has to convert. */
+export function localTimes(_key, v) {
+  if (typeof v !== 'string' || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?Z$/.test(v)) return v;
+  const d = new Date(v);
+  const time = new Intl.DateTimeFormat('en-US', { timeZone: APP_TZ, hour: 'numeric', minute: '2-digit' }).format(d).replace(/\s/g, ' ').toLowerCase();
+  return `${localDate(d)} ${time}`;
+}
+
 export function isYmd(s) {
   return typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s);
 }

@@ -33,6 +33,9 @@ export const OUTCOMES = [
   { key: 'not_interested', label: 'Not interested', stage: 'lost' },
   { key: 'not_qualified', label: 'Not a fit', stage: 'lost' },
 ];
+// Tried, but nobody was reached / somebody really answered.
+export const NOT_REACHED = ['no_answer', 'busy', 'switched_off'];
+export const TALKED = ['connected', 'callback', 'interested', 'meeting_booked', 'replied', 'not_interested', 'not_qualified'];
 export const OUTCOME_KEYS = OUTCOMES.map((o) => o.key);
 
 export const ROLES = ['admin', 'manager', 'caller'];

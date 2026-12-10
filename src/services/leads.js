@@ -4,7 +4,7 @@
 //   caller         -> leads assigned to them + unassigned leads
 import { query, one, rawQuery, tx } from '../db.js';
 import {
-  STAGES, STAGE_KEYS, CLOSED_STAGES, CONTACT_TYPES, MESSAGE_TYPES, OUTCOMES, stageAfterOutcome,
+  STAGES, STAGE_KEYS, CLOSED_STAGES, CONTACT_TYPES, MESSAGE_TYPES, OUTCOMES, NOT_REACHED, TALKED, stageAfterOutcome,
 } from '../constants.js';
 import { scoreLead } from './scoring.js';
 import { scoreLabel, scoreLevels } from './score-levels.js';
@@ -64,8 +64,13 @@ function shapeLead(row, levels) {
     next_followup_at: row.next_followup_at,
     lead_created_at: row.lead_created_at,
     created_at: row.created_at,
+    // only in the "due" view: why the lead is in the list
+    ...(row.is_due === undefined ? {} : { due_group: Number(row.is_due) ? 'followup' : 'not_connected', tapped_at: row.tapped_at ?? null }),
   };
 }
+
+// Call button pressed, but no recording came for it: most likely nobody picked up. Ten minutes leave time for the call itself.
+const OPEN_TAP = 'FROM call_taps t WHERE t.lead_id = l.id AND t.recording_id IS NULL AND t.tapped_at < UTC_TIMESTAMP() - INTERVAL 10 MINUTE';
 
 // Everything shapeLead needs; not the form answers (large, and lists do not show them).
 const LIST_COLS = ['id', 'campaign_id', 'full_name', 'phone', 'phone_normalized', 'email', 'website', 'company', 'platform', 'ad_name',
@@ -82,7 +87,7 @@ const SORTS = {
 
 /**
  * filters: { q, stage ('open' | stage key), campaign_id, owner ('me'|'unassigned'|id), score_label,
- *            view ('followups'|'untouched'|'hot'), sort, limit, offset, from, to (YYYY-MM-DD lead date) }
+ *            view ('due'|'followups'|'untouched'|'hot'), sort, limit, offset, from, to (YYYY-MM-DD lead date) }
  */
 export async function listLeads(user, f = {}) {
   const levels = await scoreLevels();
@@ -143,7 +148,23 @@ export async function listLeads(user, f = {}) {
   }
 
   let sort = SORTS[f.sort] || SORTS.recent;
-  if (f.view === 'followups') {
+  let extraCols = '';
+  const colParams = [];
+  const sortParams = [];
+  let dueCount = '';
+  if (f.view === 'due') {
+    // "Due now": follow-ups due today or overdue, then every open lead that was tried but not reached.
+    const { end } = dayRange();
+    const isDue = '(l.next_followup_at IS NOT NULL AND l.next_followup_at < ?)';
+    const marks = NOT_REACHED.map(() => '?').join(',');
+    where.push(`l.stage NOT IN (${CLOSED_STAGES.map(() => '?').join(',')}) AND (${isDue} OR l.stage = 'attempted' OR l.last_outcome IN (${marks}) OR (l.stage = 'new' AND EXISTS (SELECT 1 ${OPEN_TAP})))`);
+    params.push(...CLOSED_STAGES, end, ...NOT_REACHED);
+    extraCols = `, ${isDue} AS is_due, (SELECT MAX(t.tapped_at) ${OPEN_TAP}) AS tapped_at`;
+    dueCount = `, SUM(${isDue}) AS due`;
+    colParams.push(end);
+    sort = `${isDue} DESC, CASE WHEN ${isDue} THEN l.next_followup_at ELSE l.last_contacted_at END ASC, l.id ASC`;
+    sortParams.push(end, end);
+  } else if (f.view === 'followups') {
     where.push(`l.next_followup_at IS NOT NULL AND l.next_followup_at < ? AND l.stage NOT IN (${CLOSED_STAGES.map(() => '?').join(',')})`);
     params.push(dayRange().end, ...CLOSED_STAGES);
     sort = SORTS.followup;
@@ -159,16 +180,16 @@ export async function listLeads(user, f = {}) {
   const limit = Math.min(Math.max(Number(f.limit) || 50, 1), 200);
   const offset = Math.max(Number(f.offset) || 0, 0);
   const whereSql = where.join(' AND ');
-  const [rows, [{ total }]] = await Promise.all([
+  const [rows, [{ total, due }]] = await Promise.all([
     rawQuery(
-      `SELECT ${LIST_COLS}, c.name AS campaign_name, u.name AS owner_name
+      `SELECT ${LIST_COLS}, c.name AS campaign_name, u.name AS owner_name${extraCols}
        FROM leads l JOIN campaigns c ON c.id = l.campaign_id LEFT JOIN users u ON u.id = l.owner_id
        WHERE ${whereSql} ORDER BY ${sort} LIMIT ? OFFSET ?`,
-      [...params, limit, offset],
+      [...colParams, ...params, ...sortParams, limit, offset],
     ),
-    rawQuery(`SELECT COUNT(*) AS total FROM leads l WHERE ${whereSql}`, params),
+    rawQuery(`SELECT COUNT(*) AS total${dueCount} FROM leads l WHERE ${whereSql}`, [...colParams, ...params]),
   ]);
-  return { total: Number(total), limit, offset, leads: rows.map((r) => shapeLead(r, levels)) };
+  return { total: Number(total), ...(dueCount ? { due_total: Number(due || 0) } : {}), limit, offset, leads: rows.map((r) => shapeLead(r, levels)) };
 }
 
 export async function loadLeadRow(user, leadId) {
@@ -425,6 +446,54 @@ export async function teamActivity(user, { from, to } = {}) {
     user_id: x.user_id, name: x.name, calls: Number(x.calls), messages: Number(x.messages), connects: Number(x.connects),
     interested: Number(x.interested), meetings: Number(x.meetings), leads_touched: Number(x.leads_touched),
   }));
+}
+
+/**
+ * Who was contacted in a period (default today), one entry per lead: talked / not_connected / message_sent.
+ * Call-button presses without any call after them count as not connected.
+ */
+export async function contactLog(user, { from, to, limit = 60 } = {}) {
+  const r = from || to ? dateRange(from || to, to || from) : dayRange();
+  const s = scope(user);
+  const [acts, taps] = await Promise.all([
+    rawQuery(
+      `SELECT a.type, a.outcome, a.notes, a.created_at, u.name AS by_name, l.id, l.full_name, l.stage, l.next_followup_at
+       FROM activities a JOIN leads l ON l.id = a.lead_id LEFT JOIN users u ON u.id = a.user_id
+       WHERE a.created_at >= ? AND a.created_at < ? AND a.type IN (${CONTACT_TYPES.map(() => '?').join(',')}) AND ${s.sql}
+       ORDER BY a.created_at DESC, a.id DESC LIMIT 1000`,
+      [r.start, r.end, ...CONTACT_TYPES, ...s.params],
+    ),
+    rawQuery(
+      `SELECT l.id, l.full_name, l.stage, l.next_followup_at, t.tapped_at FROM call_taps t JOIN leads l ON l.id = t.lead_id
+       WHERE t.recording_id IS NULL AND t.tapped_at >= ? AND t.tapped_at < ? AND t.tapped_at < UTC_TIMESTAMP() - INTERVAL 10 MINUTE AND ${s.sql}
+       ORDER BY t.tapped_at DESC LIMIT 500`,
+      [r.start, r.end, ...s.params],
+    ),
+  ]);
+  const RANK = { talked: 3, not_connected: 2, message_sent: 1 };
+  const byLead = new Map();
+  const entry = (x) => {
+    if (!byLead.has(x.id)) byLead.set(x.id, { id: x.id, name: x.full_name, stage: x.stage, next_followup_at: x.next_followup_at, tries: 0 });
+    return byLead.get(x.id);
+  };
+  for (const a of acts) { // newest first: the best result of the period wins, else the latest one
+    const e = entry(a);
+    e.tries += 1;
+    const group = TALKED.includes(a.outcome) ? 'talked' : MESSAGE_TYPES.includes(a.type) ? 'message_sent' : 'not_connected';
+    if (e.group && RANK[e.group] >= RANK[group]) continue;
+    Object.assign(e, { group, outcome: a.outcome, by: a.by_name, at: a.created_at, note: a.notes ? String(a.notes).slice(0, 300) : undefined });
+  }
+  for (const t of taps) {
+    if (byLead.has(t.id)) continue;
+    Object.assign(entry(t), { group: 'not_connected', tries: 1, outcome: 'no_result', at: t.tapped_at });
+  }
+  const out = { talked: [], not_connected: [], message_sent: [] };
+  for (const { group, ...e } of byLead.values()) out[group].push(e);
+  return {
+    from: from || to || localDate(), to: to || from || localDate(),
+    talked_total: out.talked.length, not_connected_total: out.not_connected.length, message_sent_total: out.message_sent.length,
+    talked: out.talked.slice(0, limit), not_connected: out.not_connected.slice(0, limit), message_sent: out.message_sent.slice(0, limit),
+  };
 }
 
 /** Lead quality by ad / adset / platform / source campaign — shows which ads bring leads that convert. */

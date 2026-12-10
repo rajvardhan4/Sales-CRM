@@ -10,9 +10,15 @@ export function scoreChip(label, score) {
   return h('span', { class: `chip ${label}` }, label === 'hot' ? icon('flame') : null, `${text} ${score ?? ''}`.trim());
 }
 
+export const dueTitle = (group, n) => `${group === 'followup' ? 'Follow-up due' : 'Tried, not connected'} (${n})`;
+
 export function leadRow(l, { showFollowup = false } = {}) {
   const sub = [];
-  if (showFollowup && l.next_followup_at) sub.push(`${isOverdue(l.next_followup_at) ? 'Overdue · ' : ''}${fmtDateTime(l.next_followup_at)}`);
+  if (l.due_group === 'not_connected') {
+    const tried = l.last_contacted_at && (!l.tapped_at || new Date(l.last_contacted_at) >= new Date(l.tapped_at));
+    sub.push(tried ? `${outcomeLabel(l.last_outcome) || 'Tried'} · ${relTime(l.last_contacted_at)}` : `Call tried · ${relTime(l.tapped_at || l.last_contacted_at)}`);
+    if (l.next_followup_at) sub.push(`next ${fmtDateTime(l.next_followup_at)}`);
+  } else if (showFollowup && l.next_followup_at) sub.push(`${isOverdue(l.next_followup_at) ? 'Overdue · ' : ''}${fmtDateTime(l.next_followup_at)}`);
   else if (l.last_contacted_at) sub.push(`${outcomeLabel(l.last_outcome) || 'Contacted'} · ${relTime(l.last_contacted_at)}`);
   else sub.push(`New lead · ${relTime(l.lead_created_at || l.created_at)}`);
   const site = (l.website || '').replace(/^https?:\/\//, '').replace(/^www\./, '').replace(/\/$/, '');

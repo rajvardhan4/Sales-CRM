@@ -127,3 +127,31 @@ test('hot / warm / cold follow the limits an admin sets', async () => {
   assert.ok(levelsSchema.safeParse({ hot: 80, warm: 40 }).success);
   for (const bad of [{ hot: 50, warm: 50 }, { hot: 30, warm: 60 }, { hot: 101, warm: 5 }, { hot: 80 }]) assert.ok(!levelsSchema.safeParse(bad).success);
 });
+
+test('Ask AI answer is split into titles, rows and details', async () => {
+  const { answerBlocks } = await import('../public/js/answer.js');
+  assert.deepEqual(answerBlocks('Aaj 2 se baat hui.\n\n**Baat hui (1)**\n• #12 Ravi – Busy tha  \n  kal 11 am call\n\n**Baat nahi hui (0)**\n• Koi nahi'), [
+    { type: 'text', text: 'Aaj 2 se baat hui.' },
+    { type: 'title', text: 'Baat hui (1)' },
+    { type: 'row', text: '#12 Ravi – Busy tha', details: ['kal 11 am call'] },
+    { type: 'title', text: 'Baat nahi hui (0)' },
+    { type: 'row', text: 'Koi nahi', details: [] },
+  ]);
+  assert.deepEqual(answerBlocks('• #5 Asha – Naya lead, abhi tak call nahi hua\n  abhi tak call nahi hua\n• #6 Ravi –\n  Score 90'),
+    [{ type: 'row', text: '#5 Asha – Naya lead, abhi tak call nahi hua', details: [] }, { type: 'row', text: '#6 Ravi', details: ['Score 90'] }]);
+  // what models write when they forget the layout
+  assert.deepEqual(answerBlocks('## Ads\n- A\n1. B\n| Ad | Leads |\n|---|---|\n| C | 4 |\n---').map((b) => [b.type, b.text]),
+    [['title', 'Ads'], ['row', 'A'], ['row', 'B'], ['row', 'Ad – Leads'], ['row', 'C – 4']]);
+});
+
+test('times for the AI are in India time', async () => {
+  const { localTimes } = await import('../src/services/time.js');
+  assert.equal(JSON.stringify({ at: new Date('2026-12-10T20:00:00Z'), name: '2026 plan' }, localTimes), '{"at":"2026-12-11 1:30 am","name":"2026 plan"}');
+});
+
+test('Ask AI never says "phone nahi uthaya" for a lead nobody called', async () => {
+  const { leadResult } = await import('../src/services/crm-tools.js');
+  assert.match(leadResult({ call_count: 0, message_count: 0 }), /call nahi hua/);
+  assert.equal(leadResult({ call_count: 0, message_count: 0, tapped_at: new Date() }), 'Call kiya, jawab nahi mila');
+  assert.equal(leadResult({ call_count: 1, last_contacted_at: new Date(), last_outcome: 'no_answer' }), 'Phone nahi uthaya');
+});

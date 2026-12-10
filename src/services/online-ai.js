@@ -102,8 +102,9 @@ const ROMAN_SCHEMA = { type: 'object', additionalProperties: false, required: ['
 
 /** "[mm:ss] text" lines with Hindi script → the same lines in Hinglish. Times and English lines stay as they are.
  *  Throws when the answer does not fit (the caller keeps the original). */
-export async function romanizeTranscript(key, text) {
-  const rows = String(text).split('\n').map((l) => { const m = /^(\[\d+:\d{2}\] )?(.*)$/.exec(l); return { t: m[1] || '', x: m[2] }; });
+export async function romanizeTranscript(key, text, { keepIndent = false } = {}) {
+  const start = keepIndent ? /^(\s*(?:• )?)(.*)$/ : /^(\[\d+:\d{2}\] )?(.*)$/;
+  const rows = String(text).split('\n').map((l) => { const m = start.exec(l); return { t: m[1] || '', x: m[2] }; });
   const todo = rows.filter((r) => needsRoman(r.x));
   for (let i = 0; i < todo.length;) {
     const part = [];

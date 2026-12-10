@@ -858,3 +858,19 @@ button, a, .row { touch-action: manipulation; }
   .grid.two:has(> .card) { align-items: stretch; }
   .main:has(.fab) { padding-bottom: 96px; }
 }
+
+/* ---------- Ask AI answer layout, row buttons ---------- */
+.ai-bubble.rich { white-space: normal; max-width: min(92%, 620px); padding: 12px 15px; }
+.ai-bubble.rich p { margin: 0; }
+.ai-bubble.rich > * + * { margin-top: 8px; }
+.ai-title { font-weight: 600; font-size: 15px; }
+.ai-bubble.rich > .ai-title:not(:first-child) { margin-top: 14px; padding-top: 12px; border-top: 0.5px solid var(--separator); }
+.ai-bubble.rich ul { list-style: none; margin: 0; padding: 0; }
+.ai-bubble.rich li { position: relative; padding: 5px 0 5px 15px; }
+.ai-bubble.rich li::before { content: ''; position: absolute; left: 1px; top: 13px; width: 6px; height: 6px; border-radius: 50%; background: var(--blue); }
+.ai-detail { font-size: 14px; color: var(--label-2); line-height: 1.35; margin-top: 1px; }
+.icon-btn { flex: none; width: 40px; height: 40px; border: 0; border-radius: 50%; background: none; color: var(--blue); display: grid; place-items: center; cursor: pointer; }
+.icon-btn svg { width: 21px; height: 21px; }
+.icon-btn.danger { color: var(--red); }
+.icon-btn:active { background: var(--fill); }
+.row.with-avatar .row-body > .hstack.wrap.all-lines { flex-wrap: wrap; row-gap: 6px; }

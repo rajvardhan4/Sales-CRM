@@ -1,8 +1,8 @@
 // Call recordings: upload, list, detail (audio + transcript + AI verdict) and the admin setup page.
 import { api, isAdmin, isManager } from '../api.js';
-import { h, icon, chevron, toast, openSheet, confirmAction, emptyState, fmtDateTime, relTime, copyText, avatar, passwordField } from '../ui.js';
+import { h, icon, chevron, toast, openSheet, actionSheet, confirmAction, emptyState, fmtDateTime, relTime, copyText, avatar, passwordField } from '../ui.js';
 import { frame, section, list } from './frame.js';
-import { navigate, rerender } from '../app.js';
+import { navigate, rerender, replaceHash } from '../app.js';
 
 const AUDIO_ACCEPT = '.mp3,.m4a,.mp4,.aac,.wav,.amr,.awb,.ogg,.opus,.oga,.3gp,.3gpp,.flac,.webm,audio/*';
 const MAX_BYTES = 60 * 1024 * 1024;
@@ -43,7 +43,7 @@ function recordingRow(r) {
     h('div', { class: 'row-body' },
       h('div', { class: 'row-title' }, who),
       h('div', { class: 'row-sub ellipsis' }, statusLine(r)),
-      h('div', { class: 'hstack mt8 wrap' },
+      h('div', { class: 'hstack mt8 wrap all-lines' },
         verdictChip(r.verdict),
         r.is_test ? h('span', { class: 'chip v-gray' }, 'Test') : null,
         r.source === 'auto' || r.source === 'drive' ? h('span', { class: 'chip v-gray' }, r.source === 'drive' ? 'Drive' : 'Auto') : null,
@@ -61,7 +61,7 @@ export async function recordingsView(q = {}) {
     f.content.append(h('div', { class: 'card' }, 'Only managers and admins can see call recordings.'));
     return f.el;
   }
-  const filter = ['all', 'unmatched', 'pending', 'failed', 'hot'].includes(q.filter) ? q.filter : 'all';
+  let filter = ['all', 'unmatched', 'pending', 'failed', 'hot'].includes(q.filter) ? q.filter : 'all';
 
   // upload card
   const fileInput = h('input', { type: 'file', accept: AUDIO_ACCEPT, multiple: true, class: 'sr-only', id: 'rec-files' });
@@ -117,9 +117,19 @@ export async function recordingsView(q = {}) {
 
   // filter + list
   const seg = h('div', { class: 'segmented mt16' }, [['all', 'All'], ['hot', 'Hot'], ['unmatched', 'No lead'], ['pending', 'In progress'], ['failed', 'Failed']]
-    .map(([k, label]) => h('button', { type: 'button', class: k === filter ? 'on' : '', onClick: () => navigate(`/calls${k === 'all' ? '' : `?filter=${k}`}`) }, label)));
+    .map(([k, label]) => h('button', { type: 'button', class: k === filter ? 'on' : '', onClick: (e) => setFilter(k, e.currentTarget) }, label)));
   const listWrap = h('div');
   const skippedWrap = h('div');
+  // The page must not move: the list changes in place and keeps enough height for the buttons to stay where they are.
+  function setFilter(k, btn) {
+    if (k === filter) return;
+    filter = k;
+    for (const b of seg.children) b.classList.toggle('on', b === btn);
+    replaceHash(`/calls${k === 'all' ? '' : `?filter=${k}`}`);
+    listWrap.style.minHeight = `${Math.max(0, window.innerHeight - listWrap.getBoundingClientRect().top)}px`;
+    listWrap.classList.add('stale');
+    refresh();
+  }
   f.content.append(skippedWrap, seg, listWrap);
 
   // Drive calls saved under a contact name: the admin picks the lead.
@@ -128,33 +138,58 @@ export async function recordingsView(q = {}) {
     let calls;
     let contacts;
     try { ({ calls, contacts } = await api('/calls/skipped')); } catch { return; }
-    skippedWrap.replaceChildren(h('div', {}, calls.length ? section('Calls not linked to a lead', list(...calls.map((c) => h('button', { type: 'button', class: 'row',
-      onClick: () => pickLeadSheet({ phone: c.contact }, (r) => navigate(`/calls/${r.id}`), (leadId) => api('/calls/skipped', { method: 'POST', body: { file_id: c.file_id, lead_id: leadId } })) },
-    h('div', { class: 'row-body' }, h('div', { class: 'row-title ellipsis' }, c.contact), h('div', { class: 'row-sub' }, fmtDateTime(c.called_at))),
-    h('span', { class: 'row-detail link' }, 'Choose Lead'), chevron()))),
-    { footer: 'These calls are in Drive, but the file name has no number of a lead (the number is saved as a contact). Choose the lead once: new calls from the same contact then go to that lead by themselves. Leave personal calls alone.' }) : null,
+    const remove = async (c) => {
+      const same = calls.filter((x) => x.contact === c.contact);
+      let ids = null;
+      await actionSheet(`Remove from the CRM? The recording stays in Google Drive. "${c.contact}" · ${fmtDateTime(c.called_at)}`, [
+        { label: 'Delete This Call', destructive: true, onClick: () => { ids = [c.file_id]; } },
+        ...(same.length > 1 ? [{ label: `Delete All ${same.length} from "${c.contact}"`, destructive: true, onClick: () => { ids = same.map((x) => x.file_id); } }] : []),
+      ]);
+      if (!ids) return;
+      try {
+        const r = await api('/calls/skipped/dismiss', { method: 'POST', body: { file_ids: ids } });
+        toast(r.removed === 1 ? 'Call deleted' : `${r.removed} calls deleted`);
+      } catch (e) { toast(e.message, 'error'); }
+      showSkipped();
+    };
+    const link = (c) => pickLeadSheet({ phone: c.contact }, () => { showSkipped(); refresh(); },
+      (leadId) => api('/calls/skipped', { method: 'POST', body: { file_id: c.file_id, lead_id: leadId } }));
+    skippedWrap.replaceChildren(h('div', {}, calls.length ? section(`Calls not linked to a lead (${calls.length})`, list(...calls.map((c) => h('div', { class: 'row' },
+      h('div', { class: 'row-body' }, h('div', { class: 'row-title ellipsis' }, c.contact), h('div', { class: 'row-sub' }, fmtDateTime(c.called_at))),
+      h('button', { type: 'button', class: 'btn small tinted', onClick: () => link(c) }, 'Choose Lead'),
+      h('button', { type: 'button', class: 'icon-btn danger', 'aria-label': `Delete call from ${c.contact}`, onClick: () => remove(c) }, icon('trash'))))),
+    { footer: 'These calls are in Drive, but the file name has no number of a lead (the number is saved as a contact). Choose the lead once: new calls from the same contact then go to that lead by themselves. Delete personal calls: they leave this list, the file stays in Drive.' }) : null,
     contacts?.length ? section('Remembered contacts', list(...contacts.map((c) => h('button', { type: 'button', class: 'row', onClick: async () => {
       if (!(await confirmAction(`Stop sending calls from "${c.contact}" to ${c.lead_name}?`, 'Forget Contact'))) return;
       try { await api(`/calls/contacts/${c.id}`, { method: 'DELETE' }); toast('Forgotten'); showSkipped(); } catch (e) { toast(e.message, 'error'); }
     } }, h('div', { class: 'row-body' }, h('div', { class: 'row-title ellipsis' }, c.contact), h('div', { class: 'row-sub' }, `Calls go to ${c.lead_name}`)), chevron()))),
     { footer: 'Tap one to stop it.' }) : null));
   }
-  showSkipped();
 
   let timer = null;
+  let asked = 0;
   async function refresh() {
     clearTimeout(timer);
+    const my = ++asked;
     let data;
     try {
       data = await api('/calls/recordings', { query: { filter, limit: 100 } });
-    } catch (e) { listWrap.replaceChildren(h('div', { class: 'card mt16' }, e.message)); return; }
+    } catch (e) {
+      if (my !== asked) return;
+      listWrap.classList.remove('stale');
+      listWrap.replaceChildren(h('div', { class: 'card mt16' }, e.message));
+      return;
+    }
+    if (my !== asked) return; // another filter was pressed meanwhile
+    listWrap.classList.remove('stale');
     listWrap.replaceChildren(data.recordings.length
       ? section(`${data.total} recording${data.total === 1 ? '' : 's'}`, list(...data.recordings.map(recordingRow)))
       : emptyState('tray', 'No recordings here', filter === 'all' ? 'Upload call recordings from the phone to get transcripts and an AI verdict.' : null));
     const busy = data.recordings.some((r) => ['pending', 'transcribing', 'transcribed', 'analyzing'].includes(r.status) && !r.error);
     if (busy) timer = setTimeout(() => { if (listWrap.isConnected) refresh(); }, 15000);
   }
-  await refresh();
+  // Both before the page shows, so that "back" finds the same height to scroll to.
+  await Promise.all([refresh(), showSkipped()]);
   return f.el;
 }
 

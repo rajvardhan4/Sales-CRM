@@ -4,6 +4,7 @@
 import { z } from 'zod';
 import { READ_TOOLS } from './crm-tools.js';
 import { HttpError } from './leads.js';
+import { localTimes } from './time.js';
 import { chatOnline, GroqError, GROQ_CHAT_MODEL } from './online-ai.js';
 
 const BACKUP_MODEL = process.env.GROQ_BACKUP_MODEL || 'openai/gpt-oss-20b';
@@ -26,7 +27,7 @@ const tools = () => (toolDefs ??= READ_TOOLS.map((t) => {
 
 /** JSON without empty fields, with the longest lists shortened until it fits. Stays valid JSON. */
 export function fitResult(value, max = RESULT_CHARS) {
-  const clean = JSON.parse(JSON.stringify(value ?? null, (k, v) => (v === null || v === '' ? undefined : typeof v === 'string' && v.length > 600 ? `${v.slice(0, 600)}…` : v)) ?? 'null');
+  const clean = JSON.parse(JSON.stringify(value ?? null, (k, v) => (v === null || v === '' ? undefined : typeof v === 'string' && v.length > 600 ? `${v.slice(0, 600)}…` : localTimes(k, v))) ?? 'null');
   let text = JSON.stringify(clean);
   let cut = false;
   while (text.length > max) {
@@ -87,7 +88,7 @@ async function complete(key, body) {
 export async function askOnline(key, user, system, messages) {
   const recent = messages.slice(-HISTORY);
   while (recent[0].role !== 'user') recent.shift();
-  const chat = [{ role: 'system', content: `${system}\nUse small limits (10 or fewer) unless the user asks for a long list. If the question is in Hinglish (Hindi in Roman letters), answer in Hinglish, not in English.` }, ...recent.map((m) => ({ role: m.role, content: m.content }))];
+  const chat = [{ role: 'system', content: `${system}\nUse small limits (10 or fewer) unless the user asks for a long list. Remember: Hinglish in English letters only, in the LAYOUT above.` }, ...recent.map((m) => ({ role: m.role, content: m.content }))];
   for (let step = 0; step < MAX_STEPS; step++) {
     const out = await complete(key, {
       messages: chat, tools: tools(), tool_choice: step === MAX_STEPS - 1 ? 'none' : 'auto', temperature: 0.2, max_completion_tokens: 2000,

@@ -62,6 +62,7 @@ Lead screen se **Call** dabao — call company SIM se jayegi aur phone khud reco
   "Client Calls" mein daal do. CRM naam se number nikal kar number se lead match karta hai. Naye contact save karo toh
   file dobara daalo. Personal contacts CRM mein save nahi hote. Ek hi naam ke do log hon toh lead khud chunni padegi.
 - **Transcript Hinglish mein** aata hai (English baat English mein). Hindi wala dekhna ho toh **Original** dabao.
+- **Calls not linked to a lead** (Call Recordings page): jin calls ki file mein number nahi hota. **Choose Lead** se jodo, ya dustbin se hata do (personal calls). File Google Drive mein rehti hai.
 - Kuch minute mein transcript aata hai, phir AI batata hai: **Hot / Follow up / Not interested**, short summary,
   customer ki objections, next step — aur ye sab lead ki **History** mein likh deta hai, follow-up date ke saath.
 - Sirf test karna hai? **Test only** on karke upload karo — lead par kuch nahi likha jayega.

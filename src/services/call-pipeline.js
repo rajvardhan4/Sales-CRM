@@ -128,6 +128,17 @@ export async function takeSkipped(user, fileId, leadId) {
   return { id: r.id, remembered: Boolean(contact) };
 }
 
+/** Take calls off the "not linked" list for good (personal calls). The CRM can only read Drive, so the files stay there;
+ *  the rows stay too, marked 'dismissed', or the next check would bring them back. Returns how many were removed. */
+export async function dismissSkipped(fileIds) {
+  const r = await query(
+    `UPDATE drive_files SET status = 'dismissed', note = 'removed by hand' WHERE status = 'skipped' AND file_id IN (${fileIds.map(() => '?').join(',')})`,
+    fileIds,
+  );
+  if (!r.affectedRows) throw new HttpError(404, 'This call is not in the list any more.');
+  return r.affectedRows;
+}
+
 let driveRunning = false;
 
 /** Take new recordings from the Drive folder. Returns how many were added. */
