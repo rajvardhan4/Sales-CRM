@@ -17,8 +17,21 @@ export const AUDIO_TYPES = {
   '.3gp': 'audio/3gpp', '.3gpp': 'audio/3gpp', '.flac': 'audio/flac', '.webm': 'audio/webm',
 };
 export const MAX_AUDIO_BYTES = 60 * 1024 * 1024;
-export const RECORDINGS_DIR = path.resolve(config.recordingsDir);
-fs.mkdirSync(RECORDINGS_DIR, { recursive: true });
+/** Creates the audio folder. A wrong RECORDINGS_DIR must not stop the whole CRM: fall back to data/recordings. */
+function audioFolder(wanted) {
+  const dir = path.resolve(wanted);
+  try {
+    fs.mkdirSync(dir, { recursive: true });
+    fs.accessSync(dir, fs.constants.W_OK);
+    return dir;
+  } catch (e) {
+    const fallback = path.resolve('data/recordings');
+    if (dir === fallback) throw e;
+    console.error(`RECORDINGS_DIR ${dir} cannot be used (${e.code}); using ${fallback} instead.`);
+    return audioFolder(fallback);
+  }
+}
+export const RECORDINGS_DIR = audioFolder(config.recordingsDir);
 
 export const VERDICTS = ['hot', 'follow_up', 'not_interested', 'no_answer', 'wrong_number', 'unclear'];
 const STALE_CLAIM_MIN = 30;

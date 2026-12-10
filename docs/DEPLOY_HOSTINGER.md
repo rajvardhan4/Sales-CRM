@@ -31,7 +31,8 @@ Hostinger panel labels change from time to time — if a button is named slightl
    DB_NAME=u123456789_crm
    SETUP_TOKEN=<32 random characters>         # only for first admin, remove afterwards
    ANTHROPIC_API_KEY=<key>                    # optional: turns on the in-app "Ask AI" chat
-   RECORDINGS_DIR=/home/<user>/crm-recordings  # call recordings, OUTSIDE the app folder so redeploys keep them
+   SETTINGS_SECRET=<32+ random characters>    # encrypts keys pasted in the app; set once, never change
+   GROQ_API_KEY=<key>                         # free online AI for call recordings
    ```
    Do **not** set `PORT` unless Hostinger asks — it provides one.
 5. Attach a (sub)domain, e.g. `crm.yourdomain.com`, and make sure **SSL is active** (hPanel → Security → SSL).
@@ -46,7 +47,8 @@ Hostinger panel labels change from time to time — if a button is named slightl
 
 ### 4. Import leads
 - In Google Sheets: **File → Download → Microsoft Excel (.xlsx)** (keeps all monthly tabs).
-- CRM → Settings → **Import Leads** → choose file → campaign name → **Check File** → **Import**.
+- CRM → Settings → **Import Leads** → choose file → campaign → **Import** (the file is checked
+  as soon as you choose it). One lead by hand: Leads → **+**.
 - Re-importing the same file later is safe (existing leads are skipped), so you can import a fresh export every week.
 
 ### 5. Add the team
@@ -80,7 +82,8 @@ server {
 Phones sync recordings into a Google Drive folder; the CRM on Hostinger takes them from there every 2 minutes and
 gets the transcript + verdict from the free **Groq** online AI. Nothing runs on any PC.
 1. Add `SETTINGS_SECRET=<32+ random chars>` to the environment (encrypts the keys pasted below; if it is missing the
-   DB password is used — changing either later means pasting the keys again). Keep `RECORDINGS_DIR` as above.
+   DB password is used — changing either later means pasting the keys again). Audio is kept in
+   `~/crm-recordings` (outside the app folder, so redeploys keep it); set `RECORDINGS_DIR` only to use another folder.
 2. **Google Drive** (one time): console.cloud.google.com → new project → APIs & Services → enable **Google Drive API**
    → IAM → Service accounts → Create → open it → Keys → Add key → JSON (downloads a file). In Google Drive, create the
    folder (e.g. **Client Calls**) and **Share** it with the service account's email as **Viewer**.

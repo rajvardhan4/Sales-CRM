@@ -150,7 +150,7 @@ Owner's decision (2026-12-09, "Option A"): telecallers call from an **Android ph
 number now, a new company SIM later) with the phone's **automatic call recording** on. WhatsApp comes later on the
 same number. Transcription must be **self-hosted** (no paid speech-to-text API).
 1. Recordings are uploaded in **Settings → Call Recordings** (managers/admins, up to 20 files × 60 MB; m4a/mp3/amr/wav/ogg/3gp…).
-   Files go to `RECORDINGS_DIR` on disk (default `data/recordings`, never public); SHA-256 dedupe.
+   Files go to `RECORDINGS_DIR` on disk (default `~/crm-recordings` in production, `data/recordings` in dev; an unusable path falls back to `data/recordings` instead of stopping the app; never public); SHA-256 dedupe.
 2. The customer number + call time are read from the file name (`parseRecordingName`); the admin's own company
    numbers (Settings → Call Recording Setup) are ignored. Matched to `leads.phone_normalized`; unmatched ones can be
    linked by hand. "Test only" uploads skip writing on the lead. An optional number field overrides the file name.
@@ -310,6 +310,11 @@ Done:
       folder link, Check now / Change / Disconnect), 2 Online AI key, 3 company number, phone steps; engines,
       retention and the worker PC moved under "Show Advanced Settings".
 
+- [x] **Import screen fixed** (2026-12-10): the file input was never added to the page (passed as `section()` options), so
+      "Choose…" did nothing for real users; earlier tests only used the API. Now clicked through in the browser.
+- [x] **Add one lead by hand** (2026-12-10): Leads → + → name, number, campaign (`POST /api/leads`, managers/admins;
+      a number that is already a lead opens that lead).
+
 Next (in priority order):
 1. Deploy to Hostinger (follow `docs/DEPLOY_HOSTINGER.md`), create admin, import the 3 tabs, add telecallers.
 2. Connect Claude Desktop for the boss using a token (Settings → Claude Connector).
@@ -317,10 +322,10 @@ Next (in priority order):
 4. **Meta Lead Ads webhook** → leads arrive automatically (needs Meta Business app + page access token).
 5. WhatsApp templates / click-to-WhatsApp with pre-filled message per campaign.
 6. Per-campaign custom stages (the `campaigns.settings` JSON column is reserved for this).
-7. **Owner's next step:** upload the new zip to Hostinger with `RECORDINGS_DIR`, `SETTINGS_SECRET`, `GROQ_API_KEY`,
+7. **Owner's next step:** upload the new zip to Hostinger with `SETTINGS_SECRET`, `GROQ_API_KEY`,
    then connect Drive + company number on the live setup page; later switch to the company SIM/Gmail with
    docs/COMPANY_SETUP.md.
-   **Call recordings — go live (no PC):** set `RECORDINGS_DIR` + `SETTINGS_SECRET` on Hostinger, then Call Recording
+   **Call recordings — go live (no PC):** set `SETTINGS_SECRET` on Hostinger, then Call Recording
    Setup: connect the Drive folder (service account, see docs/DEPLOY_HOSTINGER.md), paste the Groq key, add the
    company number; set up each phone (steps on the page). Test with 2–3 real calls: check the phone's file names match
    `parseRecordingName` (add a pattern + unit test if not) and that the format is one Groq accepts (m4a/mp3/wav/ogg —
@@ -425,3 +430,6 @@ My task for you now: <DESCRIBE THE TASK HERE>
 - **2026-12-10** — Real Google Drive (service account) + Groq tested from the local CRM. Call Recording Setup page
   simplified (status card, 3 numbered steps, advanced settings hidden). `docs/COMPANY_SETUP.md`: steps to move to the
   company SIM + company Gmail later.
+- **2026-12-10** — Fixed the Import Leads screen (file picker did not open); the file is now checked as soon as it is
+  chosen. New "Add Lead" sheet on Leads (`createLead`, `POST /api/leads`, default campaign "Added by hand"). Recordings
+  folder defaults to `~/crm-recordings` in production and a bad `RECORDINGS_DIR` no longer stops the app at start.

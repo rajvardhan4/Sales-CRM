@@ -23,11 +23,15 @@ export async function importView() {
 
   const syncNew = () => { newRow.hidden = campSel.value !== '__new'; importBtn.disabled = true; };
   syncNew();
-  campSel.addEventListener('change', syncNew);
+  campSel.addEventListener('change', () => { syncNew(); if (fileInput.files[0]) send(true); });
   fileInput.addEventListener('change', () => {
-    fileLabel.textContent = fileInput.files[0]?.name || 'Choose…';
+    const file = fileInput.files[0];
+    fileLabel.textContent = file?.name || 'Choose…';
     importBtn.disabled = true;
     result.replaceChildren();
+    if (!file) return;
+    if (!newName.value.trim()) newName.value = file.name.replace(/\.[^.]+$/, '').replace(/[_]+/g, ' ').trim().slice(0, 160);
+    send(true); // check the file straight away, so only "Import" is left to press
   });
 
   async function send(dryRun) {
@@ -78,7 +82,7 @@ export async function importView() {
   importBtn.addEventListener('click', () => send(false));
 
   f.content.append(
-    section('File', list(h('label', { class: 'row', for: 'file' }, h('div', { class: 'row-icon bg-green' }, icon('tray')), h('div', { class: 'row-body' }, h('div', { class: 'row-title' }, 'Spreadsheet')), fileLabel)), fileInput,
+    section('File', list(h('label', { class: 'row', for: 'file' }, h('div', { class: 'row-icon bg-green' }, icon('tray')), h('div', { class: 'row-body' }, h('div', { class: 'row-title' }, 'Spreadsheet')), fileLabel, fileInput)),
     { footer: 'Excel (.xlsx) with one or more tabs, or CSV. Max 8 MB. In Google Sheets use File → Download → Microsoft Excel to keep all tabs.' }),
     section('Campaign', list(h('div', { class: 'field-row' }, h('label', {}, 'Add to'), campSel), newRow),
       { footer: 'A campaign groups leads from one offer / lead form. Re-importing the same export is safe: leads already in the campaign are skipped.' }),

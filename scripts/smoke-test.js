@@ -93,6 +93,8 @@ const dry = await admin.req('POST', '/api/import', { form: mkForm(true, campName
 ok(dry.status === 200 && dry.data.summary.total === 3 && dry.data.dryRun, `import dry-run finds 3 leads (${JSON.stringify(dry.data.summary || dry.data)})`);
 const imp = await admin.req('POST', '/api/import', { form: mkForm(false, campName) });
 ok(imp.status === 200 && imp.data.summary.inserted === 3, 'import inserts 3 leads');
+const importJs = await (await fetch(`${BASE}/js/views/import.js`)).text();
+ok(/fileLabel, fileInput\)/.test(importJs), 'import screen has its file input on the page');
 const again = await admin.req('POST', '/api/import', { form: mkForm(false, campName) });
 ok(again.data.summary?.skippedExisting === 3 && again.data.summary.inserted === 0, 're-import skips existing leads');
 const campaignId = imp.data.campaign_id;
@@ -133,6 +135,10 @@ ok(cl.data.total === 2, 'caller only sees unassigned + own leads');
 ok((await caller.req('GET', `/api/leads/${best.id}`)).status === 404, "caller cannot open another person's lead");
 ok((await caller.req('GET', '/api/users')).status === 403, 'caller cannot list users');
 ok((await caller.req('POST', '/api/import', { form: mkForm(true, 'x') })).status === 403, 'caller cannot import');
+ok((await caller.req('POST', '/api/leads', { body: { full_name: 'x', phone: '9000000001' } })).status === 403, 'caller cannot add leads');
+ok((await admin.req('POST', '/api/leads', { body: { full_name: 'x', phone: '12ab34567' } })).status === 400, 'add lead rejects a bad number');
+const sameNo = await admin.req('POST', '/api/leads', { body: { full_name: 'Smoke Again', phone: '9000000001', campaign_id: campaignId } });
+ok(sameNo.status === 200 && sameNo.data.existing === true, 'add lead finds the existing lead with that number');
 
 // --- MCP
 const tok = await admin.req('POST', '/api/tokens', { body: { name: 'smoke' } });

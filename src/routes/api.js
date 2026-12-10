@@ -12,7 +12,7 @@ import {
 } from '../security.js';
 import { STAGES, OUTCOMES, ACTIVITY_TYPES, ROLES } from '../constants.js';
 import {
-  listLeads, getLead, logActivity, updateLead, pipelineSummary, teamActivity, campaignReport, leadsPerDay, HttpError,
+  listLeads, getLead, createLead, logActivity, updateLead, pipelineSummary, teamActivity, campaignReport, leadsPerDay, HttpError,
 } from '../services/leads.js';
 import { readSpreadsheet, mapRows, importLeads } from '../services/importer.js';
 import { config } from '../config.js';
@@ -211,6 +211,17 @@ api.get('/leads/export.csv', requireRole('admin', 'manager'), ah(async (req, res
   res.setHeader('Content-Type', 'text/csv; charset=utf-8');
   res.setHeader('Content-Disposition', `attachment; filename="leads-${new Date().toISOString().slice(0, 10)}.csv"`);
   res.send(`﻿${out.join('\r\n')}`);
+}));
+
+api.post('/leads', requireRole('admin', 'manager'), ah(async (req, res) => {
+  const body = parse(z.object({
+    full_name: z.string().trim().min(1).max(200),
+    phone: z.string().trim().min(8).max(30),
+    campaign_id: z.number().int().positive().optional(),
+  }).strict(), req.body);
+  const r = await createLead(req.user, body);
+  if (!r.existing) await audit(req, 'lead_created', 'lead', r.id);
+  res.json(r);
 }));
 
 api.get('/leads/:id', ah(async (req, res) => {

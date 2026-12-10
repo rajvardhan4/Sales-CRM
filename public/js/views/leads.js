@@ -1,4 +1,4 @@
-import { api, state, isManager, stageLabel } from '../api.js';
+import { api, state, isManager, loadMeta, stageLabel } from '../api.js';
 import { h, icon, emptyState, openSheet, spinner, fmtNum, toast } from '../ui.js';
 import { frame, list } from './frame.js';
 import { leadRow } from './components.js';
@@ -151,9 +151,36 @@ export async function leadsView({ mode, q }) {
   });
 
   if (!isToday && isManager()) {
-    f.el.append(h('button', { class: 'fab', type: 'button', 'aria-label': 'Import leads', onClick: () => navigate('/import') }, icon('plus')));
+    f.el.append(h('button', { class: 'fab', type: 'button', 'aria-label': 'Add lead', onClick: addLeadSheet }, icon('plus')));
   }
 
   load(true);
   return f.el;
+}
+
+/** "+" on Leads: add one lead by hand, or go to the sheet import. */
+function addLeadSheet() {
+  const name = h('input', { id: 'al-name', placeholder: 'Customer name', maxlength: '200', autocomplete: 'off' });
+  const phone = h('input', { id: 'al-phone', type: 'tel', placeholder: '98xxxxxxxx', maxlength: '30', autocomplete: 'off' });
+  const camp = h('select', { id: 'al-camp' }, h('option', { value: '' }, 'Added by hand'), state.meta.campaigns.filter((c) => c.name !== 'Added by hand').map((c) => h('option', { value: c.id }, c.name)));
+  const sheet = openSheet({
+    title: 'Add Lead',
+    doneLabel: 'Add',
+    content: h('div', {},
+      h('div', { class: 'list mt8' },
+        h('div', { class: 'field-row' }, h('label', { for: 'al-name' }, 'Name'), name),
+        h('div', { class: 'field-row' }, h('label', { for: 'al-phone' }, 'Number'), phone),
+        h('div', { class: 'field-row' }, h('label', { for: 'al-camp' }, 'Campaign'), camp)),
+      h('button', { class: 'btn tinted mt16', type: 'button', onClick: () => { sheet.close(); navigate('/import'); } }, icon('upload'), 'Import Excel / CSV Instead')),
+    onDone: async () => {
+      if (!name.value.trim()) { toast('Type the customer name', 'error'); return false; }
+      if (phone.value.replace(/\D/g, '').length < 8) { toast('Type the full phone number', 'error'); return false; }
+      try {
+        const r = await api('/leads', { method: 'POST', body: { full_name: name.value.trim(), phone: phone.value.trim(), ...(camp.value ? { campaign_id: Number(camp.value) } : {}) } });
+        toast(r.existing ? 'This number is already a lead' : 'Lead added');
+        await loadMeta();
+        navigate(`/lead/${r.id}`);
+      } catch (e) { toast(e.message, 'error'); return false; }
+    },
+  });
 }

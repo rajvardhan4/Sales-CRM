@@ -7,6 +7,7 @@ import {
   STAGES, STAGE_KEYS, CLOSED_STAGES, CONTACT_TYPES, MESSAGE_TYPES, OUTCOMES, scoreLabel, stageAfterOutcome,
 } from '../constants.js';
 import { scoreLead } from './scoring.js';
+import { normalizePhone } from './importer.js';
 import { dayRange, dateRange, localDate } from './time.js';
 
 export class HttpError extends Error {
@@ -242,6 +243,36 @@ export async function logActivity(user, leadId, input) {
     if (sets.length) await conn.execute(`UPDATE leads SET ${sets.join(', ')} WHERE id = ?`, [...params, row.id]);
     await rescore(conn, row.id);
     return { stage: newStage, activityId: ins.insertId };
+  });
+}
+
+const MANUAL_CAMPAIGN = 'Added by hand';
+
+/**
+ * Adds one lead by hand (managers/admins). If the number is already on a lead, returns that one instead.
+ * input: { full_name, phone, campaign_id? } → { id, existing }
+ */
+export async function createLead(user, input) {
+  if (!isManager(user)) throw new HttpError(403, 'Only managers and admins can add leads.');
+  const { phone, normalized } = normalizePhone(input.phone);
+  if (!normalized) throw new HttpError(400, 'That phone number does not look right. Type 10 digits, or + and the country code.');
+  const ex = await one('SELECT id FROM leads WHERE phone_normalized = ? ORDER BY id LIMIT 1', [normalized]);
+  if (ex) return { id: ex.id, existing: true };
+  if (input.campaign_id && !(await one('SELECT id FROM campaigns WHERE id = ?', [input.campaign_id]))) throw new HttpError(400, 'That campaign does not exist.');
+  return tx(async (conn) => {
+    let campaignId = input.campaign_id;
+    if (!campaignId) {
+      await conn.execute("INSERT IGNORE INTO campaigns (name, source, created_by) VALUES (?, 'manual', ?)", [MANUAL_CAMPAIGN, user.id]);
+      const [[c]] = await conn.execute('SELECT id FROM campaigns WHERE name = ?', [MANUAL_CAMPAIGN]);
+      campaignId = c.id;
+    }
+    const [ins] = await conn.execute(
+      `INSERT INTO leads (campaign_id, full_name, phone, phone_normalized, answers, source_meta, lead_created_at)
+       VALUES (?, ?, ?, ?, '{}', '{}', UTC_TIMESTAMP())`,
+      [campaignId, input.full_name, phone, normalized],
+    );
+    await rescore(conn, ins.insertId);
+    return { id: ins.insertId, existing: false };
   });
 }
 

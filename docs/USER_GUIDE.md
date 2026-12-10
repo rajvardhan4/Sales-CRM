@@ -15,7 +15,9 @@
 - **Home:** due follow-ups, kitni leads ko abhi tak contact nahi kiya, hot leads, pipeline, roz kitni nayi leads aayi.
 - **Reports:** kaun sa ad / ad set / platform achhi leads la raha hai (sirf count nahi, qualified, meetings aur won bhi),
   aur kis caller ne kitni calls ki.
-- **Settings → Import Leads:** Google Sheet se *File → Download → Microsoft Excel* karo aur yahan upload karo.
+- **Ek lead haath se:** Leads → neeche **+** → naam aur number → **Add**.
+- **Settings → Import Leads:** Google Sheet se *File → Download → Microsoft Excel* karo aur yahan upload karo
+  (file chunte hi check ho jati hai, phir **Import** dabao).
   Same file dobara upload karna safe hai, duplicate leads nahi banengi.
 - **Settings → Team:** naye caller add karo. **Auto-assign** se unassigned leads callers mein baant do.
 - **Leads → ⬇︎** se filter ki hui leads CSV mein export kar sakte ho.
