@@ -170,7 +170,7 @@ function pickLeadSheet(rec, onPicked, save = (leadId) => api(`/calls/recordings/
     const term = q.value.trim();
     try {
       let r = await find(term.length < 2 ? '' : term);
-      // Contact names are rarely the exact lead name ("Anup I" for Anup): try the words, then show all leads.
+      // Contact names are rarely the exact lead name ("Arjun I" for Arjun): try the words, then show all leads.
       if (first === true && !r.leads.length) {
         for (const word of [...term.split(/\s+/).filter((w) => w.length > 2).sort((a, b) => b.length - a.length).slice(0, 4), '']) {
           r = await find(word);
