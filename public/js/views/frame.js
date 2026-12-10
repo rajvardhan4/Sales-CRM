@@ -18,10 +18,14 @@ export function frame({ title, subtitle, back, left, right, wide = false, largeT
 
   // collapse the large title into the bar once it scrolls under it
   if (header) {
-    const io = new IntersectionObserver(([entry]) => navbar.classList.toggle('scrolled', !entry.isIntersecting), { rootMargin: '-50px 0px 0px 0px' });
+    const io = new IntersectionObserver(([entry]) => entry.target.isConnected && navbar.classList.toggle('scrolled', !entry.isIntersecting), { rootMargin: '-50px 0px 0px 0px' });
     requestAnimationFrame(() => io.observe(header));
   } else {
-    const onScroll = () => navbar.classList.toggle('scrolled', window.scrollY > 4);
+    const onScroll = () => {
+      // The page was left: stop listening (these used to pile up).
+      if (!navbar.isConnected) window.removeEventListener('scroll', onScroll);
+      else navbar.classList.toggle('scrolled', window.scrollY > 4);
+    };
     window.addEventListener('scroll', onScroll, { passive: true });
   }
   return { el, content, navbar, setRight: (node) => rightEl.replaceChildren(node) };

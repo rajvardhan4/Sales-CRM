@@ -35,7 +35,7 @@ function waLink(phone) {
 
 export async function leadView(id) {
   const l = await api(`/leads/${id}`);
-  const f = frame({ title: l.full_name, back: { href: '#/leads', label: 'Leads' }, largeTitle: false,
+  const f = frame({ title: l.full_name, back: { href: '#/leads', label: 'Leads' }, largeTitle: false, wide: true,
     right: h('button', { class: 'nav-btn', type: 'button', 'aria-label': 'More actions' }, icon('ellipsis')) });
   const reload = () => rerender();
 
@@ -43,8 +43,14 @@ export async function leadView(id) {
   const site = safeUrl(l.website);
   const wa = waLink(phone);
 
+  // Phone: one column in this order. Wide screens: who + pipeline on the left, the story of the lead on the right.
+  const who = h('div', { class: 'lead-who' });
+  const story = h('div', { class: 'lead-story' });
+  const more = h('div', { class: 'lead-rest' });
+  f.content.append(h('div', { class: 'lead-grid' }, who, story, more));
+
   // header
-  f.content.append(h('div', { class: 'profile' },
+  who.append(h('div', { class: 'profile' },
     avatar(l.full_name, 'lg'),
     h('h1', { class: 'title1' }, l.full_name),
     h('div', { class: 'subhead secondary mt8' }, [l.campaign_name, l.lead_created_at ? `Lead ${relTime(l.lead_created_at)}` : null].filter(Boolean).join(' · ')),
@@ -52,7 +58,11 @@ export async function leadView(id) {
       l.next_followup_at ? h('span', { class: `chip ${isOverdue(l.next_followup_at) ? 'overdue' : ''}` }, icon('clock'), fmtDateTime(l.next_followup_at)) : null)));
 
   // quick actions
+  // Note the time, so the recording finds this lead even if the phone names it after a saved contact.
+  // keepalive: the dialler opens over the page right away.
+  const noteCall = () => { api(`/leads/${l.id}/call-tap`, { method: 'POST', keepalive: true }).catch(() => {}); };
   const callBtn = h('a', { class: `action ${phone ? '' : 'disabled'}`, href: phone ? `tel:${phone}` : null, onClick: () => {
+    if (phone) noteCall();
     if (phone) setTimeout(() => logActivitySheet(l, { type: 'call', onSaved: reload }), 800);
   } }, icon('phone'), 'call');
   const waBtn = h('a', { class: `action ${wa ? '' : 'disabled'}`, href: wa, target: '_blank', rel: 'noopener noreferrer', onClick: () => {
@@ -62,17 +72,17 @@ export async function leadView(id) {
     if (l.email) setTimeout(() => logActivitySheet(l, { type: 'email', onSaved: reload }), 800);
   } }, icon('mail'), 'email');
   const logBtn = h('button', { class: 'action', type: 'button', onClick: () => logActivitySheet(l, { type: 'call', onSaved: reload }) }, icon('note'), 'log');
-  f.content.append(h('div', { class: 'actions' }, callBtn, waBtn, mailBtn, logBtn));
+  who.append(h('div', { class: 'actions' }, callBtn, waBtn, mailBtn, logBtn));
 
   // contact
   const contactRows = [];
-  if (phone) contactRows.push(h('div', { class: 'row' }, h('div', { class: 'row-body' }, h('div', { class: 'footnote secondary' }, 'phone'), h('a', { class: 'callout', href: `tel:${phone}` }, phone)),
+  if (phone) contactRows.push(h('div', { class: 'row' }, h('div', { class: 'row-body' }, h('div', { class: 'footnote secondary' }, 'phone'), h('a', { class: 'callout', href: `tel:${phone}`, onClick: noteCall }, phone)),
     h('button', { class: 'nav-btn', type: 'button', 'aria-label': 'Copy phone', onClick: () => copyText(phone) }, icon('copy'))));
   if (l.email) contactRows.push(h('div', { class: 'row' }, h('div', { class: 'row-body' }, h('div', { class: 'footnote secondary' }, 'email'), h('a', { class: 'callout ellipsis', href: `mailto:${l.email}` }, l.email)),
     h('button', { class: 'nav-btn', type: 'button', 'aria-label': 'Copy email', onClick: () => copyText(l.email) }, icon('copy'))));
   if (l.website) contactRows.push(h('div', { class: 'row' }, h('div', { class: 'row-body' }, h('div', { class: 'footnote secondary' }, 'website'),
     site ? h('a', { class: 'callout ellipsis', href: site, target: '_blank', rel: 'noopener noreferrer nofollow' }, l.website) : h('span', { class: 'callout' }, l.website))));
-  if (contactRows.length) f.content.append(section(null, list(...contactRows)));
+  if (contactRows.length) who.append(section(null, list(...contactRows)));
 
   // pipeline controls
   const stageRow = h('button', { class: 'row', type: 'button', onClick: async () => {
@@ -123,18 +133,18 @@ export async function leadView(id) {
     });
   } }, h('div', { class: 'row-body' }, h('div', { class: 'row-title' }, 'Next follow-up')), h('div', { class: 'row-detail' }, l.next_followup_at ? fmtDateTime(l.next_followup_at) : 'None'), chevron());
 
-  f.content.append(section('Pipeline', list(stageRow, ownerRow, followRow,
+  who.append(section('Pipeline', list(stageRow, ownerRow, followRow,
     h('div', { class: 'row' }, h('div', { class: 'row-body' }, h('div', { class: 'row-title' }, 'Contact attempts')),
       h('div', { class: 'row-detail' }, `${l.call_count} calls · ${l.message_count} msgs`)))));
 
   // form answers
   const answers = Object.entries(l.answers || {});
   if (answers.length) {
-    f.content.append(section('Form answers', list(...answers.map(([k, v]) => h('div', { class: 'row stack' }, h('div', { class: 'k' }, k), h('div', { class: 'v' }, v))))));
+    story.append(section('Form answers', list(...answers.map(([k, v]) => h('div', { class: 'row stack' }, h('div', { class: 'k' }, k), h('div', { class: 'v' }, v))))));
   }
 
   // score
-  f.content.append(section(`Score · ${l.score}/100`, h('div', { class: 'card' },
+  story.append(section(`Score · ${l.score}/100`, h('div', { class: 'card' },
     l.score_reasons.length
       ? l.score_reasons.map((r) => h('div', { class: 'reason' }, h('span', { class: `p ${r.points > 0 ? 'plus' : 'minus'}` }, `${r.points > 0 ? '+' : ''}${r.points}`), h('span', {}, r.text)))
       : h('div', { class: 'subhead secondary' }, 'No signals yet.')),
@@ -155,25 +165,25 @@ export async function leadView(id) {
         a.notes ? h('div', { class: 'tl-notes' }, a.notes) : null));
   });
   const recs = await leadRecordingsSection(l.id);
-  if (recs) f.content.append(recs);
-  f.content.append(section('History', items.length ? h('div', { class: 'list timeline' }, items) : h('div', { class: 'card subhead secondary' }, 'No activity yet. Tap Call to start.')));
+  if (recs) story.append(recs);
+  story.append(section('History', items.length ? h('div', { class: 'list timeline' }, items) : h('div', { class: 'card subhead secondary' }, 'No activity yet. Tap Call to start.')));
 
   // details
   const detail = (k, v) => (v ? h('div', { class: 'row' }, h('div', { class: 'row-body' }, h('div', { class: 'row-title' }, k)), h('div', { class: 'row-detail wrap' }, String(v))) : null);
-  f.content.append(section('Source', list(
+  more.append(section('Source', list(
     detail('Campaign', l.campaign_name), detail('Ad', l.ad_name), detail('Ad set', l.adset_name), detail('Ad campaign', l.source_campaign),
     detail('Form', l.form_name), detail('Platform', { ig: 'Instagram', fb: 'Facebook' }[l.platform] || l.platform),
     detail('Lead date', fmtDateTime(l.lead_created_at)), detail('Lead ID', `#${l.id}`),
   )));
 
   if (l.duplicates?.length) {
-    f.content.append(section('Same person elsewhere', list(...l.duplicates.map((d) => h('a', { class: 'row', href: `#/lead/${d.id}` },
+    more.append(section('Same person elsewhere', list(...l.duplicates.map((d) => h('a', { class: 'row', href: `#/lead/${d.id}` },
       h('div', { class: 'row-body' }, h('div', { class: 'row-title' }, d.full_name), h('div', { class: 'row-sub' }, `${d.campaign_name} · ${stageLabel(d.stage)}`)), chevron()))),
     { footer: 'Leads with the same phone or email.' }));
   }
 
   if (isAdmin()) {
-    f.content.append(section(null, list(h('button', { class: 'row danger', type: 'button', onClick: async () => {
+    more.append(section(null, list(h('button', { class: 'row danger', type: 'button', onClick: async () => {
       if (!(await confirmAction('Delete this lead with its history and call recordings? This cannot be undone.', 'Delete Lead'))) return;
       try {
         await api(`/leads/${l.id}`, { method: 'DELETE' });

@@ -84,17 +84,21 @@ src/routes/worker.js       /worker/* — transcription worker API (Bearer crmw_ 
 src/mcp.js                 MCP server: 10 tools + 2 prompts, runs as the token's user
 src/services/crm-tools.js  The 8 READ-ONLY tools, shared by MCP and Ask AI (one definition, same scoping)
 src/services/assistant.js  In-app "Ask AI": Claude API tool runner over the read-only tools, as the signed-in user
+src/services/score-levels.js  Hot/Warm limits set by an admin (app_settings `score_levels`, default 70/50, 10 s cache); the score itself is scoring.js
+src/static-app.js             Serves public/ under /v/<content hash>/ (cached 1 year) + modulepreload; index.html is always fresh
+src/services/assistant-online.js  Ask AI on Groq (tool loop, null-tolerant schemas, trimmed results, backup model)
 src/services/leads.js      ALL lead/pipeline logic + role scoping (shared by API and MCP)
-src/services/importer.js   CSV/XLSX → leads: column aliasing, Meta prefix cleanup, answers JSON, dedupe, scoring
+src/services/importer.js   CSV/XLSX → leads: column aliasing, Meta prefix clearjun, answers JSON, dedupe, scoring
 src/services/xlsx.js       Safe in-memory .xlsx reader (zip-bomb guard)
 src/services/scoring.js    Rule-based 0–100 score with reasons
 src/services/time.js       "Today" in Asia/Kolkata while DB is UTC
-src/services/cleanup.js    Admin-only permanent deletes: lead, campaign + leads, team member, all data (with audio files)
-src/services/calls.js      Call recordings: settings, worker key, file-name parsing (number + time), lead matching, queue, cleanup
+src/services/clearjun.js    Admin-only permanent deletes: lead, campaign + leads, team member, all data (with audio files)
+src/services/calls.js      Call recordings: settings, worker key, file-name parsing (number + time), lead matching, queue, clearjun
 src/services/call-analysis.js  Verdict on a transcript: online AI (Groq), Claude, or local AI (Ollama on the worker PC) jobs; logs the call on the lead
 src/services/call-pipeline.js  Server-side pipeline (no PC): Google Drive folder fetch + online transcription queue (tickCalls, every 2 min)
 src/services/google-drive.js   Read-only Drive client with a service account (JWT RS256 → token; list folder, download)
 src/services/online-ai.js      Groq: Whisper large-v3 transcription + JSON-schema verdict, 429 back-off
+src/services/phone-contacts.js Contacts export (.vcf) parser: contact name → number, in memory only
 src/services/secrets.js        AES-256-GCM for keys pasted in the app (key from SETTINGS_SECRET, else DB_PASSWORD)
 worker/transcribe.py       Python worker (faster-whisper + optional Ollama verdict, runs on our own PC/VPS — no paid API). See worker/README.md
 public/index.html          SPA shell (no inline scripts/styles — CSP)
@@ -142,7 +146,9 @@ The 8 read tools live in `src/services/crm-tools.js`; the 2 write tools stay in 
 - Chat tab in the app (phone + desktop). `POST /api/ai/ask` with the last ≤20 turns; the server runs the Claude API
   tool runner (`claude-opus-5-5`, effort `low` by default, max 8 tool rounds) over the **read-only** tools as the
   signed-in user, so callers only get their own + unassigned leads. It cannot write (form answers are untrusted text).
-- Off unless `ANTHROPIC_API_KEY` is set (`/api/meta` → `aiEnabled`; tab hidden for non-admins when off).
+- Engine: Claude when `ANTHROPIC_API_KEY` is set, else the free Groq model (`assistant-online.js`, same key as call recordings); off with
+  neither (`/api/meta` → `aiEnabled`; tab hidden for non-admins when off). Groq free plan = 8000 tokens/min per model, so results are
+  trimmed (`fitResult`) and a second model takes over on 429; many questions in one minute still end in "try again in a minute".
 - Env: `ANTHROPIC_API_KEY`, optional `AI_MODEL`, `AI_EFFORT`, `AI_QUESTIONS_PER_HOUR` (default 30 per user).
 - Server-side refusal fallback is on (`fallbacks: "default"`). Chat history is kept only in page memory.
 
@@ -195,6 +201,14 @@ same number. Transcription must be **self-hosted** (no paid speech-to-text API).
    `by: 'online:<model>'`, activity `via 'online_ai'`. `ai_engine` auto = Claude key → claude, else Groq key → online,
    else local. When transcription is online, `/worker/next` returns 204 (worker idles). Key: `GROQ_API_KEY` env wins,
    else the encrypted `groq_key` setting (checked against Groq's `/models` before saving; only the last 4 chars shown).
+   Contacts file: newest `.vcf` directly in the Drive folder → name → number → lead (`numberFromContacts`); also re-checks older skipped calls.
+   A lead picked by hand for that contact (`contact_links`) wins over the file.
+   Call button time: `POST /api/leads/:id/call-tap` (scoped) stores the press in `call_taps`; a Drive/worker file with only a contact name
+   goes to the lead pressed ≤75 s before the time in its name, or ≤15 min when the name also fits the lead (`pickTap`). Two possible
+   leads → no match. One press = one recording. `match_status='time'`; the contact is remembered at once if the name fits, else the
+   second time. Order: number in name → remembered contact → contacts file → Call button.
+   Hinglish: `romanizeTranscript` rewrites only lines with Hindi/Urdu letters in Roman script (line count checked, else the original stays);
+   original in `transcript_original`. `romanizeQueue` converts older transcripts, 2 per run, max 3 tries each.
 Statuses: `pending → transcribing → transcribed → analyzing → done` (or `failed`).
 
 ---
@@ -239,6 +253,10 @@ Deployment: **see `docs/DEPLOY_HOSTINGER.md`.**
 - Ask AI: read-only tools only, runs as the signed-in user (same `scope()`), per-user limit (30/hour), zod-validated
   input (≤20 turns, ≤4000 chars each), audit logs only that a question was asked (not its text), API key only in env,
   chat never stored in the browser's storage.
+- Ask AI on Groq uses the same read-only tools, zod checks and scope; the question and the lead data it looks up (names, phones,
+  notes) go to Groq when no Claude key is set.
+- Phone contacts (.vcf in the Drive folder) are personal data: parsed in memory only, size-capped, never written to the database or
+  logs; only a number that is already on exactly one lead is used. Two people with one name → not matched.
 - Call recordings: managers/admins only; audio stored outside `public/` with random file names, streamed only through
   the authenticated API; extension allow-list, 60 MB cap, 20 files per upload; content hash dedupe. Worker key `crmw_`
   + 256-bit random, only SHA-256 stored (constant-time compare), shown once, rotating replaces it; the worker can only
@@ -338,6 +356,22 @@ Done:
       login, single-use link, sessions ended); unit 20/20, smoke test passed, screens checked at 375px. **Not yet tested
       with real Gmail or on the live site** (Hostinger must allow outgoing port 465).
 
+- [x] **Remembered contacts + designed sheets** (2026-12-10): picking a lead for a Drive call saved under a contact name now
+      remembers that contact, so its next calls go to the lead by themselves; import finds the header under a title and
+      totals. Tested with a fake Drive on a separate MySQL; unit 22/22, smoke test passed.
+      First real call on the live site worked: number in the file name → transcript → verdict on the lead.
+- [x] **Free Ask AI, Hinglish transcripts, contacts file** (2026-12-10): tested locally with the real Groq API (8 questions: 7 answered,
+      1 hit the free per-minute limit; Hindi → Hinglish; a synthetic English call stays English) and a mock Drive (.vcf matching, personal
+      contacts stay out of the database). Unit 26/26, smoke test passed, 375px checked. **Not tested:** a real phone's .vcf, a new real
+      Hindi call through the whole path. Not deployed yet.
+- [x] **Recordings matched by the Call button time** (2026-12-10): mock Drive e2e 11/11, unit 27/27, smoke test passed, button checked at
+      375px. **Not tested:** a real phone. Unknown: whether Samsung writes the START or END time of the call in the file name. If it is
+      the end, only contacts whose name fits the lead match (others wait for Choose Lead). Check with the first real call. Not deployed yet.
+- [x] **Admin Hot/Warm/Cold limits, faster app, UI pass** (2026-12-10): limits tested through the API (bad values 400, caller 403, list/home/
+      reports/Ask AI/MCP use them); 17 screens without sideways scroll at 320/375/768/1024 px, light + dark; production mode checked locally.
+      Live finding: Hostinger's CDN rewrites /js and /css to `max-age=604800`, so old screens stayed up to 7 days after a deploy; versioned
+      addresses fix that. **Check after the next deploy** that the live page links `/v/<hash>/…`.
+
 Next (in priority order):
 1. Deploy to Hostinger (follow `docs/DEPLOY_HOSTINGER.md`), create admin, import the 3 tabs, add telecallers.
 2. Connect Claude Desktop for the boss using a token (Settings → Claude Connector).
@@ -427,7 +461,7 @@ My task for you now: <DESCRIBE THE TASK HERE>
 - **2026-12-09** — **Call recordings (Option A: Android phone + SIM with auto call recording; owner's number now,
   company SIM later; WhatsApp later).** Migration 2 (`app_settings`, `call_recordings`); `src/services/calls.js`,
   `src/services/call-analysis.js` (Claude structured output, no tools), `src/routes/calls.js` (`/api/calls/*`),
-  `src/routes/worker.js` (`/worker/*`, `crmw_` key), background sweep (2 min) + audio cleanup (hourly) in `server.js`;
+  `src/routes/worker.js` (`/worker/*`, `crmw_` key), background sweep (2 min) + audio clearjun (hourly) in `server.js`;
   `logActivity` now stores `meta` and returns `activityId`. Python worker `worker/transcribe.py` (faster-whisper;
   pins `av<16`; CPU default with GPU→CPU fallback). UI: Settings → Call Recordings / Call Recording Setup, recording
   detail, recordings on the lead page. New env `RECORDINGS_DIR`. Docs: worker/README.md, deploy guide, user guide.
@@ -459,7 +493,7 @@ My task for you now: <DESCRIBE THE TASK HERE>
 - **2026-12-10** — Drive calls saved under a contact name are no longer dropped silently: admins pick the lead on Call
   Recordings. Skipped calls are re-checked when their number becomes a lead. Transcription: removed the Whisper prompt
   (it was echoed as a fake transcript), drop invented segments, new rule verdict *unclear*.
-- **2026-12-10** — Admin-only permanent deletes (`src/services/cleanup.js`; `DELETE /api/leads/:id`, `/campaigns/:id`,
+- **2026-12-10** — Admin-only permanent deletes (`src/services/clearjun.js`; `DELETE /api/leads/:id`, `/campaigns/:id`,
   `/users/:id`, `POST /api/data/delete-all`), all audited; `drive_files` rows stay so deleted calls are not fetched
   again. Smoke test cleans up after itself. `docs/COMPANY_SETUP.md` rewritten from the real phone setup.
 - **2026-12-10** — **Admin login from env + forgot password.** `src/services/admin-login.js` (`ADMIN_LOGIN`, `ADMIN_PASSWORD`),
@@ -467,3 +501,17 @@ My task for you now: <DESCRIBE THE TASK HERE>
   `users.temp_password`). Routes `POST /api/auth/forgot`, `POST /api/auth/reset`, `GET/PUT/DELETE /api/mail` (admin).
   UI: Forgot password on the sign-in page, `#/reset/<token>`, Settings → Password Reset Email. Live site moved to the
   `kind-saddlebrown-grasshopper-03` Hostinger domain.
+- **2026-12-10** — **Remembered contacts:** migration 7 (`contact_links`), `contactKey`/`rememberContact`/`listContacts`/
+  `forgetContact` in `src/services/calls.js`, `match_status='contact'`, `DELETE /api/calls/contacts/:id` (admin). Only calls
+  arriving after the choice are taken; older skipped ones may be personal and stay. Lead picker also tries single words of
+  the contact name. Importer: `findHeaderRow`. New `docs/TELECALLER_SCRIPT.md`.
+- **2026-12-10** — **Free Ask AI** on Groq when there is no Claude key (`assistant-online.js`). **Hinglish transcripts**: migration 8
+  (`transcript_original`, `roman_tries`), `romanizeTranscript`/`romanizeQueue`, Original/Hinglish switch on the recording. **Contacts
+  file**: `.vcf` in the Drive folder matches contact-named calls by number (`phone-contacts.js`). `tests/hinglish.test.js`.
+- **2026-12-10** — **Call button time matching:** migration 9 (`call_taps`), `recordCallTap`/`pickTap`/`findLeadByTap`/`learnContact` in
+  `src/services/calls.js`, `POST /api/leads/:id/call-tap`, `keepalive` option in `public/js/api.js`. Contacts file is now optional.
+  Gemini's free API was considered for Ask AI and not used: its terms allow people to read unpaid input and say not to send personal data.
+- **2026-12-10** — **Hot/Warm/Cold limits** for admins (`src/services/score-levels.js`, `GET/PUT /api/score-levels`, `#/settings/scores`, audited);
+  never hard-code 70/50 again, use `scoreLevels()` / `state.meta.scoreLevels`. **Speed:** versioned static files (`src/static-app.js`), meta comes
+  with `/auth/me`, parallel queries, list queries without form answers, page stays until the next is ready, back keeps the scroll position.
+  **UI:** two-column lead page and extra list columns on wide screens, larger touch targets, small-phone and tablet rules, sheets close on navigation.

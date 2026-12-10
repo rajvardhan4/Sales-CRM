@@ -7,7 +7,7 @@ import path from 'node:path';
 import { query, one, rawQuery, pool } from '../db.js';
 import { config } from '../config.js';
 import { normalizePhone } from './importer.js';
-import { HttpError } from './leads.js';
+import { HttpError, loadLeadRow } from './leads.js';
 import { sha256, randomToken } from '../security.js';
 import { encryptSecret, decryptSecret } from './secrets.js';
 
@@ -128,7 +128,7 @@ async function driveStatus() {
   const n = await one("SELECT COUNT(*) AS n FROM drive_files WHERE status = 'fetched'");
   return {
     connected: true, folder_id: d.folder_id, folder_name: d.folder_name, sa_email: d.sa_email, since: d.since,
-    last_check: d.last_check || null, last_error: d.last_error || null, fetched: Number(n?.n || 0),
+    last_check: d.last_check || null, last_error: d.last_error || null, fetched: Number(n?.n || 0), contacts: d.contacts || null,
   };
 }
 
@@ -238,6 +238,97 @@ export function contactFromName(fileName) {
 }
 
 // ---------------- matching ----------------
+/** Key under which a saved phone contact is remembered; null when the name says nothing about who it is. */
+export function contactKey(fileName) {
+  if (parseRecordingName(fileName).phone) return null; // the number decides, not the name
+  const c = contactFromName(fileName).normalize('NFC').toLowerCase().slice(0, 190);
+  return !c || /^(unknown|private|withheld|no caller id|hidden)\b/.test(c) ? null : c;
+}
+
+/** Remember that calls saved under this contact name belong to this lead (set when an admin picks the lead). */
+export async function rememberContact(fileName, leadId) {
+  const key = contactKey(fileName);
+  if (!key) return null;
+  await query('INSERT INTO contact_links (contact, lead_id) VALUES (?, ?) ON DUPLICATE KEY UPDATE lead_id = VALUES(lead_id)', [key, leadId]);
+  return key;
+}
+
+async function findLeadByContact(fileName) {
+  const key = contactKey(fileName);
+  return key ? one('SELECT l.id, l.full_name FROM contact_links c JOIN leads l ON l.id = c.lead_id WHERE c.contact = ?', [key]) : null;
+}
+
+export const contactIsLinked = async (fileName) => Boolean(await findLeadByContact(fileName));
+
+export const listContacts = () => query(
+  'SELECT c.id, c.contact, c.lead_id, l.full_name AS lead_name FROM contact_links c JOIN leads l ON l.id = c.lead_id ORDER BY c.contact LIMIT 200',
+);
+
+export async function forgetContact(id) {
+  const r = await query('DELETE FROM contact_links WHERE id = ?', [id]);
+  if (!r.affectedRows) throw new HttpError(404, 'This contact is not remembered any more.');
+}
+
+// ---- Call button times ----
+// A recording named after a contact still has the time in its name. When somebody pressed Call on a lead in the CRM
+// just before that, the recording belongs to that lead.
+const TAP_CLOSE_SEC = 75;        // press → ring → answer: enough on its own
+const TAP_NAMED_SEC = 15 * 60;   // when the contact name also fits the lead (some phones write the END time of the call)
+const CLOCK_SKEW_SEC = 10;
+const PLAIN_WORDS = new Set(['lead', 'leads', 'client', 'customer', 'call', 'new', 'sir', 'mam', 'maam', 'madam', 'web', 'website', 'the', 'and', 'kumar', 'singh']);
+
+/** Somebody pressed Call on a lead they can see. */
+export async function recordCallTap(user, leadId) {
+  const l = await loadLeadRow(user, leadId);
+  if (!l.phone_normalized) throw new HttpError(400, 'This lead has no phone number.');
+  await query('INSERT INTO call_taps (lead_id, user_id, tapped_at) VALUES (?, ?, UTC_TIMESTAMP())', [l.id, user.id]);
+}
+
+const nameWords = (s) => String(s || '').normalize('NFC').toLowerCase().split(/[^\p{L}\p{M}]+/u).filter((w) => w.length >= 3 && !PLAIN_WORDS.has(w));
+
+/** taps: [{ lead_id, full_name, phone, ago }] (ago = seconds between the press and the recording time).
+ *  Returns { tap, named } or null when it is not clear which lead it was — never a guess. */
+export function pickTap(taps, contact) {
+  const words = new Set(nameWords(contact));
+  const near = taps.filter((t) => t.ago >= -CLOCK_SKEW_SEC);
+  const onlyOne = (list) => (list.length && new Set(list.map((t) => t.phone)).size === 1 ? list.reduce((a, b) => (b.ago < a.ago ? b : a)) : null);
+  const named = near.filter((t) => t.ago <= TAP_NAMED_SEC && nameWords(t.full_name).some((w) => words.has(w)));
+  if (named.length) {
+    const tap = onlyOne(named);
+    return tap && { tap, named: true };
+  }
+  const tap = onlyOne(near.filter((t) => t.ago <= TAP_CLOSE_SEC));
+  return tap && { tap, named: false };
+}
+
+async function findLeadByTap(fileName, calledAt) {
+  if (!calledAt || !contactKey(fileName)) return null;
+  const taps = await query(
+    `SELECT t.lead_id, l.full_name, l.phone_normalized AS phone, TIMESTAMPDIFF(SECOND, t.tapped_at, ?) AS ago
+     FROM call_taps t JOIN leads l ON l.id = t.lead_id
+     WHERE t.recording_id IS NULL AND t.tapped_at BETWEEN ? AND ?`,
+    [calledAt, new Date(calledAt.getTime() - TAP_NAMED_SEC * 1000), new Date(calledAt.getTime() + CLOCK_SKEW_SEC * 1000)],
+  );
+  const hit = pickTap(taps.map((t) => ({ ...t, ago: Number(t.ago) })), contactFromName(fileName));
+  return hit && { id: hit.tap.lead_id, full_name: hit.tap.full_name, named: hit.named };
+}
+
+/** One press = one call: later recordings (maybe personal) must not use it again. */
+const useTaps = (leadId, calledAt, recordingId) => query(
+  'UPDATE call_taps SET recording_id = ? WHERE lead_id = ? AND recording_id IS NULL AND tapped_at BETWEEN ? AND ?',
+  [recordingId, leadId, new Date(calledAt.getTime() - TAP_NAMED_SEC * 1000), new Date(calledAt.getTime() + CLOCK_SKEW_SEC * 1000)],
+);
+
+/** Remember the contact after a match by time: at once when the name fits the lead, else on the second such call. */
+async function learnContact(fileName, lead, recordingId) {
+  if (!lead.named) {
+    const key = contactKey(fileName);
+    const before = await query("SELECT file_name FROM call_recordings WHERE lead_id = ? AND match_status = 'time' AND id <> ? ORDER BY id DESC LIMIT 50", [lead.id, recordingId]);
+    if (!before.some((r) => contactKey(r.file_name) === key)) return;
+  }
+  await rememberContact(fileName, lead.id);
+}
+
 export async function findLeadByPhone(normalized) {
   if (!normalized) return { lead: null, count: 0 };
   const rows = await query(
@@ -284,10 +375,16 @@ export async function createRecordings(user, files, opts = {}) {
       const { phone, normalized } = rawPhone ? normalizePhone(rawPhone) : { phone: null, normalized: null };
       const modified = Number(opts.modified?.[i]);
       const calledAt = parsed.calledAt || (Number.isFinite(modified) && modified > 0 ? new Date(modified) : null);
-      const { lead, count } = opts.leadId
+      let { lead, count } = opts.leadId
         ? { lead: await one('SELECT id, full_name FROM leads WHERE id = ?', [opts.leadId]), count: 0 }
         : await findLeadByPhone(normalized);
       const automatic = opts.source === 'auto' || opts.source === 'drive';
+      // No number in the file name: is it a contact an admin already linked to a lead?
+      const byContact = !lead && automatic && !normalized ? await findLeadByContact(name) : null;
+      if (byContact) lead = byContact;
+      // Or did somebody press Call on a lead just before? (notLead: the phone book says it is somebody else)
+      const byTime = !lead && automatic && !normalized && !opts.notLead ? await findLeadByTap(name, parsed.calledAt) : null;
+      if (byTime) lead = byTime;
       if (!lead && automatic && settings.auto_only_leads !== false) {
         fs.rmSync(f.path, { force: true });
         out.push({ file: name, status: 'skipped', reason: normalized ? 'number is not on any lead' : 'no number in the file name' });
@@ -298,9 +395,11 @@ export async function createRecordings(user, files, opts = {}) {
         `INSERT INTO call_recordings (lead_id, uploaded_by, source, company_number, phone, phone_normalized, match_status, called_at,
           file_name, content_hash, storage_key, mime, size_bytes, is_test)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        [lead?.id ?? null, user?.id ?? null, automatic ? opts.source : 'upload', company, phone, normalized, lead ? (opts.leadId ? 'manual' : count > 1 ? 'multiple' : 'matched') : 'unmatched',
+        [lead?.id ?? null, user?.id ?? null, automatic ? opts.source : 'upload', company, phone, normalized, lead ? (opts.leadId ? 'manual' : byContact ? 'contact' : byTime ? 'time' : count > 1 ? 'multiple' : 'matched') : 'unmatched',
           calledAt, name, hash, path.basename(f.path), AUDIO_TYPES[ext] || 'application/octet-stream', f.size, opts.test ? 1 : 0],
       );
+      if (lead && automatic && parsed.calledAt) await useTaps(lead.id, parsed.calledAt, r.insertId);
+      if (byTime) await learnContact(name, byTime, r.insertId);
       out.push({ file: name, status: 'created', id: r.insertId, phone: normalized, lead: lead ? { id: lead.id, name: lead.full_name } : null });
     } catch (e) {
       fs.rmSync(f.path, { force: true });
@@ -363,6 +462,10 @@ export async function assignLead(id, leadId) {
   if (!r) throw new HttpError(404, 'Recording not found.');
   if (r.activity_id) throw new HttpError(409, 'This recording is already logged on a lead.');
   await query("UPDATE call_recordings SET lead_id = ?, match_status = 'manual' WHERE id = ?", [leadId, id]);
+  // A corrected lead also corrects the remembered contact, so the next call goes to the right place.
+  const rec = await one('SELECT file_name FROM call_recordings WHERE id = ?', [id]);
+  const key = rec ? contactKey(rec.file_name) : null;
+  if (key) await query('UPDATE contact_links SET lead_id = ? WHERE contact = ?', [leadId, key]);
 }
 
 /** Re-run whatever is left: transcription if no transcript yet, otherwise the AI step. */
@@ -404,7 +507,7 @@ export async function saveTranscript(id, { text, language, duration_sec }) {
   if (!r) throw new HttpError(404, 'Recording not found.');
   if (r.status !== 'transcribing') throw new HttpError(409, 'This recording is not waiting for a transcript.');
   await query(
-    `UPDATE call_recordings SET transcript = ?, language = ?, duration_sec = ?, status = 'transcribed', error = NULL WHERE id = ?`,
+    `UPDATE call_recordings SET transcript = ?, transcript_original = NULL, roman_tries = 0, language = ?, duration_sec = ?, status = 'transcribed', error = NULL WHERE id = ?`,
     [text, language || null, duration_sec == null ? null : Math.round(duration_sec), id],
   );
 }
@@ -418,7 +521,8 @@ export async function failTranscript(id, error) {
 
 // ---------------- housekeeping ----------------
 /** Delete audio files of finished recordings older than keep_audio_days (transcripts stay). */
-export async function cleanupOldAudio() {
+export async function clearjunOldAudio() {
+  await query('DELETE FROM call_taps WHERE tapped_at < UTC_TIMESTAMP() - INTERVAL 30 DAY');
   const s = { ...DEFAULT_SETTINGS, ...(await getSetting('calls', {})) };
   if (!s.keep_audio_days) return 0;
   const rows = await query(

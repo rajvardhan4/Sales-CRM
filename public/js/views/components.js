@@ -22,6 +22,9 @@ export function leadRow(l, { showFollowup = false } = {}) {
       h('div', { class: 'row-title' }, l.full_name),
       h('div', { class: 'row-sub' }, sub.join(' · ')),
       h('div', { class: 'hstack mt8 wrap' }, stageChip(l.stage), site ? h('span', { class: 'caption secondary ellipsis' }, site) : null)),
+    // wide screens only (see .lead-more in app.css)
+    h('div', { class: 'lead-more' }, h('div', { class: 'ellipsis' }, l.phone || l.email || '—'), h('div', { class: 'caption secondary ellipsis' }, l.owner_name || 'Unassigned')),
+    h('div', { class: 'lead-more ad' }, h('div', { class: 'ellipsis' }, l.ad_name || l.campaign_name || '—'), h('div', { class: 'caption secondary' }, `${l.call_count} calls · ${l.message_count} msgs`)),
     scoreRing(l.score, l.score_label),
     chevron());
 }

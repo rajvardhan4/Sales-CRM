@@ -54,7 +54,7 @@ export function askView() {
   if (!state.meta.aiEnabled) {
     f.content.append(emptyState('sparkles', 'Ask AI is not set up',
       isAdmin()
-        ? 'Add ANTHROPIC_API_KEY in the server environment (Hostinger → Environment variables) and restart the app.'
+        ? 'Add the free Groq key in Settings → Call Recording Setup, then reload this page.'
         : 'Your admin has not turned this on yet.'));
     return f.el;
   }

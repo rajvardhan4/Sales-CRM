@@ -50,13 +50,18 @@ Lead screen se **Call** dabao — call company SIM se jayegi aur phone khud reco
 - **Har sales phone par ek baar (5 min):** (1) Phone app → Settings → Call recording → **Always**.
   (2) **Autosync for Google Drive** install karo, company Gmail se sign in. (3) Folder pair: phone ka call-recording
   folder → Drive ka **Client Calls** folder, "Upload only". (4) Settings → Apps → Autosync → Battery → **Unrestricted**.
-  Leads ko phone contacts mein save mat karo (warna file ke naam mein number ki jagah naam aata hai).
+  Lead ko hamesha **CRM ke Call button** se call karo. Tab number kisi bhi naam se save ho, recording sahi lead mein jayegi.
 - **Manual:** jab chaho manager/admin **Settings → Call Recordings → Upload** se recordings daal sakta hai
   (ek saath 20 files tak).
 - File ke naam mein customer ka number hota hai, isliye CRM khud sahi lead se jod deta hai.
   Agar number nahi mila toh recording kholo → **Link to a lead…**
 - **Drive ki call contact ke naam se aayi** (file mein number nahi): admin **Settings → Call Recordings →
   Calls not linked to a lead → Choose Lead** se lead chune, transcript 1–2 minute mein aa jata hai.
+  Ek baar chunne ke baad us contact ki agli calls apne aap usi lead mein jayengi.
+- **Sab saved contacts ek saath (zaruri nahi, sirf extra):** phone → Contacts → Manage contacts → **Export** (.vcf) → wo file Drive folder
+  "Client Calls" mein daal do. CRM naam se number nikal kar number se lead match karta hai. Naye contact save karo toh
+  file dobara daalo. Personal contacts CRM mein save nahi hote. Ek hi naam ke do log hon toh lead khud chunni padegi.
+- **Transcript Hinglish mein** aata hai (English baat English mein). Hindi wala dekhna ho toh **Original** dabao.
 - Kuch minute mein transcript aata hai, phir AI batata hai: **Hot / Follow up / Not interested**, short summary,
   customer ki objections, next step — aur ye sab lead ki **History** mein likh deta hai, follow-up date ke saath.
 - Sirf test karna hai? **Test only** on karke upload karo — lead par kuch nahi likha jayega.
@@ -77,5 +82,5 @@ Phir Claude se pooch sakte ho:
 Claude wahi dekh sakta hai jo tum CRM mein dekh sakte ho. Token kisi ke saath share mat karna.
 
 ## Score kya hai?
-0–100 ka number: **Hot ≥ 70, Warm 50–69, Cold < 50**. Ye in cheezon se banta hai: asli website hai ya nahi, business email hai ya nahi,
+0–100 ka number: **Hot ≥ 70, Warm 50–69, Cold < 50** (admin ise **Settings → Hot, Warm & Cold** mein badal sakta hai, aur save se pehle dikhta hai ki kitni leads kahan jayengi). Ye in cheezon se banta hai: asli website hai ya nahi, business email hai ya nahi,
 form mein problem detail mein likhi hai ya nahi, aur call par kya hua. Lead page par "Score" section mein har point ki wajah likhi hoti hai.

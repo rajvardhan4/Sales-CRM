@@ -13,10 +13,12 @@ import { normalizePhone } from './importer.js';
 import {
   AUDIO_TYPES, MAX_AUDIO_BYTES, RECORDINGS_DIR, getSetting, setSetting, createRecordings, claimNext, audioPath,
   saveTranscript, failTranscript, groqKey, transcribeBy, parseRecordingName, contactFromName, findLeadByPhone,
+  rememberContact, contactKey, contactIsLinked,
 } from './calls.js';
 import { encryptSecret, decryptSecret } from './secrets.js';
-import { parseServiceAccount, folderIdFrom, getFolder, listFiles, downloadFile } from './google-drive.js';
-import { transcribeOnline, GroqError } from './online-ai.js';
+import { parseServiceAccount, folderIdFrom, getFolder, listFiles, downloadFile, findContactsFile, readTextFile } from './google-drive.js';
+import { transcribeOnline, romanizeTranscript, needsRoman, GroqError } from './online-ai.js';
+import { parseContacts, numbersOf } from './phone-contacts.js';
 import { processRecording } from './call-analysis.js';
 
 const DRIVE_BATCH = 10;          // files taken per run
@@ -59,6 +61,34 @@ export async function disconnectDrive() {
   await query("DELETE FROM app_settings WHERE k = 'drive'");
 }
 
+// ---------------- contacts export (.vcf) in the Drive folder ----------------
+const MAX_VCF_BYTES = 20 * 1024 * 1024;
+let contactsCache = { id: null, people: null }; // memory only
+
+/** Reads the newest .vcf in the folder (again only when it changed). Returns { people, info }. */
+async function loadContacts(d) {
+  const f = await findContactsFile(d.sa, d.folder_id);
+  if (!f) { contactsCache = { id: null, people: null }; return { people: null, info: null }; }
+  const id = `${f.id}:${f.modifiedTime}`;
+  if (contactsCache.id !== id) contactsCache = { id, people: parseContacts(await readTextFile(d.sa, f.id, MAX_VCF_BYTES)) };
+  return { people: contactsCache.people, info: { file: f.name.slice(0, 120), at: f.modifiedTime, names: contactsCache.people.size } };
+}
+
+/** The lead's number behind a contact-named recording, or null. A lead picked by hand for this contact wins. */
+async function numberFromContacts(people, fileName) {
+  if (!people || !contactKey(fileName) || await contactIsLinked(fileName)) return null;
+  const onLeads = [];
+  for (const n of numbersOf(people, contactFromName(fileName))) if ((await findLeadByPhone(n)).lead) onLeads.push(n);
+  return onLeads.length === 1 ? onLeads[0] : null;
+}
+
+/** The phone book knows this one person, and none of their numbers is a lead: a personal call. */
+async function isSomebodyElse(people, fileName) {
+  const numbers = contactKey(fileName) ? numbersOf(people, contactFromName(fileName)) : [];
+  for (const n of numbers) if ((await findLeadByPhone(n)).lead) return false;
+  return numbers.length > 0;
+}
+
 async function numberIsOnLead(fileName) {
   const own = ((await getSetting('calls', {})).numbers || []).map((n) => n.number);
   const { phone } = parseRecordingName(fileName, own);
@@ -78,7 +108,8 @@ export async function listSkipped() {
   });
 }
 
-/** Take one skipped Drive call after all, on the lead the admin picked. Returns the recording id. */
+/** Take one skipped Drive call after all, on the lead the admin picked. The contact is
+ *  remembered, so its next calls go to this lead by themselves (older skipped ones stay: they may be personal). */
 export async function takeSkipped(user, fileId, leadId) {
   const row = await one("SELECT file_id, name FROM drive_files WHERE file_id = ? AND status = 'skipped'", [fileId]);
   if (!row) throw new HttpError(404, 'This call is not in the skipped list any more.');
@@ -93,7 +124,8 @@ export async function takeSkipped(user, fileId, leadId) {
   if (!r.id) throw new HttpError(500, 'Could not save this recording.');
   await query("UPDATE drive_files SET status = ?, note = 'lead picked by hand', recording_id = ? WHERE file_id = ?",
     [r.status === 'created' ? 'fetched' : 'duplicate', r.id, row.file_id]);
-  return r.id;
+  const contact = await rememberContact(row.name, leadId);
+  return { id: r.id, remembered: Boolean(contact) };
 }
 
 let driveRunning = false;
@@ -110,12 +142,23 @@ export async function syncDrive() {
     if (!d.sa) throw new HttpError(400, 'The saved Google key cannot be read (SETTINGS_SECRET or DB_PASSWORD changed). Paste it again.');
     const floor = Math.max(Date.parse(d.since) || 0, Date.now() - LOOKBACK_DAYS * 86400_000);
     const files = await listFiles(d.sa, d.folder_id, new Date(floor).toISOString());
+    // Needed only when a recording is named after a contact. A bad contacts file must not stop the calls.
+    let people = null;
+    let contacts = d.contacts || null;
+    if (files.some((f) => contactKey(f.name))) {
+      try {
+        ({ people, info: contacts } = await loadContacts(d));
+      } catch (e) {
+        contacts = { error: (e instanceof HttpError ? e.message : 'The contacts file could not be read.').slice(0, 200) };
+        if (!(e instanceof HttpError)) console.error('contacts file', e);
+      }
+    }
     const known = new Set();
     if (files.length) {
       const rows = await query(`SELECT file_id, status, name FROM drive_files WHERE file_id IN (${files.map(() => '?').join(',')})`, files.map((f) => f.id));
       for (const r of rows) {
         // Skipped earlier, but its number has been added as a lead since: take it now.
-        if (r.status === 'skipped' && await numberIsOnLead(r.name)) await query("DELETE FROM drive_files WHERE file_id = ? AND status = 'skipped'", [r.file_id]);
+        if (r.status === 'skipped' && (await numberIsOnLead(r.name) || await numberFromContacts(people, r.name))) await query("DELETE FROM drive_files WHERE file_id = ? AND status = 'skipped'", [r.file_id]);
         else known.add(r.file_id);
       }
     }
@@ -135,13 +178,14 @@ export async function syncDrive() {
       const dest = path.join(RECORDINGS_DIR, `${crypto.randomUUID()}${ext}`);
       const size = await downloadFile(d.sa, f.id, dest, MAX_AUDIO_BYTES);
       const [r] = await createRecordings(null, [{ path: dest, originalname: f.name, size }], {
-        source: 'drive', modified: [Date.parse(f.modifiedTime)],
+        source: 'drive', modified: [Date.parse(f.modifiedTime)], phone: await numberFromContacts(people, f.name) || undefined,
+        notLead: await isSomebodyElse(people, f.name),
       });
       await mark(r.status === 'created' ? 'fetched' : r.status === 'duplicate' ? 'duplicate' : r.status === 'skipped' ? 'skipped' : 'error',
         r.reason || r.error || null, r.id || null);
       if (r.status === 'created') added++;
     }
-    await status({ last_check: new Date().toISOString(), last_error: null });
+    await status({ last_check: new Date().toISOString(), last_error: null, contacts });
   } catch (e) {
     if (!(e instanceof HttpError)) console.error('drive sync failed', e);
     await status({ last_check: new Date().toISOString(), last_error: (e instanceof HttpError ? e.message : 'Could not read the Drive folder.').slice(0, 300) });
@@ -157,6 +201,35 @@ let sttPausedUntil = 0;
 
 async function onlineStatus(patch) {
   await setSetting('online_status', { at: new Date().toISOString(), ...patch });
+}
+
+const ROMAN_TRIES = 3;
+
+/** Rewrite one transcript in Hinglish. The speech-to-text original is kept in transcript_original. */
+async function toHinglish(key, id) {
+  const r = await one('SELECT transcript FROM call_recordings WHERE id = ?', [id]);
+  if (!needsRoman(r?.transcript)) {
+    await query('UPDATE call_recordings SET roman_tries = ? WHERE id = ?', [ROMAN_TRIES, id]);
+    return;
+  }
+  try {
+    const roman = await romanizeTranscript(key, r.transcript);
+    await query('UPDATE call_recordings SET transcript_original = transcript, transcript = ?, roman_tries = ? WHERE id = ? AND transcript = ?', [roman, ROMAN_TRIES, id, r.transcript]);
+  } catch (e) {
+    // Limit reached / service down: try again later without using up a try.
+    if (!(e instanceof GroqError && (e.status === 429 || e.status === 0))) await query('UPDATE call_recordings SET roman_tries = roman_tries + 1 WHERE id = ?', [id]);
+    throw e;
+  }
+}
+
+/** Transcripts that are still in Hindi letters (older calls, or the limit was reached): a few per run. */
+export async function romanizeQueue(limit = 2) {
+  const key = await groqKey();
+  if (!key || Date.now() < sttPausedUntil) return;
+  const rows = await query("SELECT id FROM call_recordings WHERE transcript IS NOT NULL AND roman_tries < ? AND status IN ('done', 'failed') ORDER BY id DESC LIMIT 20", [ROMAN_TRIES]);
+  for (const r of rows.slice(0, limit)) {
+    try { await toHinglish(key, r.id); } catch (e) { console.error('hinglish transcript', r.id, e.message); break; }
+  }
 }
 
 /** Transcribe waiting recordings on this server with the free online AI. */
@@ -178,6 +251,7 @@ export async function transcribeQueue(limit = ONLINE_BATCH) {
         await saveTranscript(job.id, t);
         await onlineStatus({ ok: true, error: null });
         done++;
+        await toHinglish(key, job.id).catch((e) => console.error('hinglish transcript', job.id, e.message)); // later again by romanizeQueue
         processRecording(job.id).catch((e) => console.error('processRecording', job.id, e));
       } catch (e) {
         if (e instanceof GroqError && (e.status === 429 || e.status === 0 || e.status >= 500)) {
@@ -211,6 +285,7 @@ export function tickCalls() {
   current ??= (async () => {
     await syncDrive();
     await transcribeQueue();
+    await romanizeQueue();
   })().finally(() => { current = null; });
   return current;
 }

@@ -4,9 +4,10 @@
 //   caller         -> leads assigned to them + unassigned leads
 import { query, one, rawQuery, tx } from '../db.js';
 import {
-  STAGES, STAGE_KEYS, CLOSED_STAGES, CONTACT_TYPES, MESSAGE_TYPES, OUTCOMES, scoreLabel, stageAfterOutcome,
+  STAGES, STAGE_KEYS, CLOSED_STAGES, CONTACT_TYPES, MESSAGE_TYPES, OUTCOMES, stageAfterOutcome,
 } from '../constants.js';
 import { scoreLead } from './scoring.js';
+import { scoreLabel, scoreLevels } from './score-levels.js';
 import { normalizePhone } from './importer.js';
 import { dayRange, dateRange, localDate } from './time.js';
 
@@ -34,7 +35,7 @@ const parseJson = (v, fallback) => {
   }
 };
 
-function shapeLead(row) {
+function shapeLead(row, levels) {
   return {
     id: row.id,
     campaign_id: row.campaign_id,
@@ -53,7 +54,7 @@ function shapeLead(row) {
     owner_id: row.owner_id,
     owner_name: row.owner_name ?? null,
     score: row.score,
-    score_label: scoreLabel(row.score),
+    score_label: scoreLabel(row.score, levels),
     is_junk: Boolean(row.is_junk),
     duplicate_of: row.duplicate_of,
     call_count: row.call_count,
@@ -65,6 +66,11 @@ function shapeLead(row) {
     created_at: row.created_at,
   };
 }
+
+// Everything shapeLead needs; not the form answers (large, and lists do not show them).
+const LIST_COLS = ['id', 'campaign_id', 'full_name', 'phone', 'phone_normalized', 'email', 'website', 'company', 'platform', 'ad_name',
+  'adset_name', 'source_campaign', 'form_name', 'stage', 'owner_id', 'score', 'is_junk', 'duplicate_of', 'call_count', 'message_count',
+  'last_contacted_at', 'last_outcome', 'next_followup_at', 'lead_created_at', 'created_at'].map((c) => `l.${c}`).join(', ');
 
 const SORTS = {
   recent: 'COALESCE(l.lead_created_at, l.created_at) DESC, l.id DESC',
@@ -79,6 +85,7 @@ const SORTS = {
  *            view ('followups'|'untouched'|'hot'), sort, limit, offset, from, to (YYYY-MM-DD lead date) }
  */
 export async function listLeads(user, f = {}) {
+  const levels = await scoreLevels();
   const where = [];
   const params = [];
   const s = scope(user);
@@ -112,9 +119,16 @@ export async function listLeads(user, f = {}) {
     where.push('l.owner_id = ?');
     params.push(Number(f.owner));
   }
-  if (f.score_label === 'hot') where.push('l.score >= 70');
-  else if (f.score_label === 'warm') where.push('l.score >= 50 AND l.score < 70');
-  else if (f.score_label === 'cold') where.push('l.score < 50');
+  if (f.score_label === 'hot') {
+    where.push('l.score >= ?');
+    params.push(levels.hot);
+  } else if (f.score_label === 'warm') {
+    where.push('l.score >= ? AND l.score < ?');
+    params.push(levels.warm, levels.hot);
+  } else if (f.score_label === 'cold') {
+    where.push('l.score < ?');
+    params.push(levels.warm);
+  }
 
   if (f.from || f.to) {
     const r = dateRange(f.from, f.to);
@@ -137,25 +151,27 @@ export async function listLeads(user, f = {}) {
     where.push("l.call_count = 0 AND l.message_count = 0 AND l.stage = 'new'");
     sort = f.sort ? sort : SORTS.score;
   } else if (f.view === 'hot') {
-    where.push(`l.score >= 70 AND l.stage NOT IN (${CLOSED_STAGES.map(() => '?').join(',')})`);
-    params.push(...CLOSED_STAGES);
+    where.push(`l.score >= ? AND l.stage NOT IN (${CLOSED_STAGES.map(() => '?').join(',')})`);
+    params.push(levels.hot, ...CLOSED_STAGES);
     sort = SORTS.score;
   }
 
   const limit = Math.min(Math.max(Number(f.limit) || 50, 1), 200);
   const offset = Math.max(Number(f.offset) || 0, 0);
   const whereSql = where.join(' AND ');
-  const rows = await rawQuery(
-    `SELECT l.*, c.name AS campaign_name, u.name AS owner_name
-     FROM leads l JOIN campaigns c ON c.id = l.campaign_id LEFT JOIN users u ON u.id = l.owner_id
-     WHERE ${whereSql} ORDER BY ${sort} LIMIT ? OFFSET ?`,
-    [...params, limit, offset],
-  );
-  const [{ total }] = await rawQuery(`SELECT COUNT(*) AS total FROM leads l WHERE ${whereSql}`, params);
-  return { total: Number(total), limit, offset, leads: rows.map(shapeLead) };
+  const [rows, [{ total }]] = await Promise.all([
+    rawQuery(
+      `SELECT ${LIST_COLS}, c.name AS campaign_name, u.name AS owner_name
+       FROM leads l JOIN campaigns c ON c.id = l.campaign_id LEFT JOIN users u ON u.id = l.owner_id
+       WHERE ${whereSql} ORDER BY ${sort} LIMIT ? OFFSET ?`,
+      [...params, limit, offset],
+    ),
+    rawQuery(`SELECT COUNT(*) AS total FROM leads l WHERE ${whereSql}`, params),
+  ]);
+  return { total: Number(total), limit, offset, leads: rows.map((r) => shapeLead(r, levels)) };
 }
 
-async function loadLeadRow(user, leadId) {
+export async function loadLeadRow(user, leadId) {
   const s = scope(user);
   const row = await one(
     `SELECT l.*, c.name AS campaign_name, u.name AS owner_name
@@ -183,7 +199,7 @@ export async function getLead(user, leadId) {
     );
   }
   return {
-    ...shapeLead(row),
+    ...shapeLead(row, await scoreLevels()),
     answers: parseJson(row.answers, {}),
     score_reasons: parseJson(row.score_reasons, []),
     source_meta: parseJson(row.source_meta, {}),
@@ -349,20 +365,20 @@ export async function pipelineSummary(user, opts = {}) {
   }
   const w = where.join(' AND ');
   const today = dayRange();
-  const [totals] = await rawQuery(
+  const { hot } = await scoreLevels();
+  const [[totals], byStage] = await Promise.all([rawQuery(
     `SELECT COUNT(*) AS total,
       SUM(l.call_count > 0) AS called,
       SUM(l.message_count > 0) AS messaged,
       SUM(l.call_count = 0 AND l.message_count = 0) AS untouched,
-      SUM(l.score >= 70 AND l.stage NOT IN ('won','lost','junk')) AS hot_open,
+      SUM(l.score >= ? AND l.stage NOT IN ('won','lost','junk')) AS hot_open,
       SUM(l.next_followup_at IS NOT NULL AND l.next_followup_at < ? AND l.stage NOT IN ('won','lost','junk')) AS followups_due,
       SUM(l.next_followup_at IS NOT NULL AND l.next_followup_at < ? AND l.stage NOT IN ('won','lost','junk')) AS followups_overdue,
       SUM(l.owner_id IS NULL) AS unassigned,
       SUM(l.stage = 'won') AS won
      FROM leads l WHERE ${w}`,
-    [today.end, today.start, ...params],
-  );
-  const byStage = await rawQuery(`SELECT l.stage, COUNT(*) AS n FROM leads l WHERE ${w} GROUP BY l.stage`, params);
+    [hot, today.end, today.start, ...params],
+  ), rawQuery(`SELECT l.stage, COUNT(*) AS n FROM leads l WHERE ${w} GROUP BY l.stage`, params)]);
   const stageCounts = Object.fromEntries(STAGES.map((st) => [st.key, 0]));
   for (const r of byStage) stageCounts[r.stage] = Number(r.n);
   const num = (v) => Number(v || 0);
@@ -415,7 +431,7 @@ export async function teamActivity(user, { from, to } = {}) {
 export async function campaignReport(user, { campaign_id, group_by = 'ad_name' } = {}) {
   const col = { ad_name: 'l.ad_name', adset_name: 'l.adset_name', platform: 'l.platform', source_campaign: 'l.source_campaign', campaign: 'c.name' }[group_by] || 'l.ad_name';
   const s = scope(user);
-  const params = [...s.params];
+  const params = [(await scoreLevels()).hot, ...s.params];
   let extra = '';
   if (campaign_id) {
     extra = ' AND l.campaign_id = ?';
@@ -424,7 +440,7 @@ export async function campaignReport(user, { campaign_id, group_by = 'ad_name' }
   const rows = await rawQuery(
     `SELECT COALESCE(${col}, '(unknown)') AS grp, COUNT(*) AS leads,
        ROUND(AVG(l.score)) AS avg_score,
-       SUM(l.score >= 70) AS hot,
+       SUM(l.score >= ?) AS hot,
        SUM(l.call_count + l.message_count > 0) AS contacted,
        SUM(l.stage IN ('connected','qualified','meeting_booked','proposal','won')) AS engaged,
        SUM(l.stage IN ('qualified','meeting_booked','proposal','won')) AS qualified,

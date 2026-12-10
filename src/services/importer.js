@@ -5,6 +5,7 @@
 import { parse as parseCsv } from 'csv-parse/sync';
 import { readXlsx } from './xlsx.js';
 import { scoreLead } from './scoring.js';
+import { scoreLevels } from './score-levels.js';
 import { config } from '../config.js';
 import { tx } from '../db.js';
 
@@ -96,6 +97,23 @@ export function readSpreadsheet(buffer, filename) {
   throw new Error('Unsupported file type. Upload a .xlsx or .csv file.');
 }
 
+const KNOWN_HEADERS = new Set([...Object.values(FIELD_ALIASES).flat(), ...META_COLUMNS]);
+
+/**
+ * The header is the row with the most known column names, within the first 30 rows — designed sheets often have
+ * a title and totals above the table. Nothing known (fewer than 2)? Then the first row with 2+ filled cells.
+ */
+export function findHeaderRow(rows) {
+  let best = -1;
+  let most = 1;
+  rows.slice(0, 30).forEach((r, i) => {
+    const known = new Set((r || []).map(normHeader).filter((k) => KNOWN_HEADERS.has(k))).size;
+    if (known > most) { most = known; best = i; }
+  });
+  if (best !== -1) return best;
+  return rows.findIndex((r) => (r || []).filter((c) => c != null && String(c).trim() !== '').length >= 2);
+}
+
 /** Maps sheet rows to lead objects. Returns { leads, skipped, columns } */
 export function mapRows(sheets) {
   const leads = [];
@@ -103,8 +121,7 @@ export function mapRows(sheets) {
   const columnSet = new Map();
   for (const sheet of sheets) {
     const rows = sheet.rows || [];
-    // header = first row that has at least 2 non-empty cells
-    const headerIdx = rows.findIndex((r) => (r || []).filter((c) => c != null && String(c).trim() !== '').length >= 2);
+    const headerIdx = findHeaderRow(rows);
     if (headerIdx === -1) continue;
     const headers = rows[headerIdx].map((h) => (h == null ? '' : String(h)));
     const keys = headers.map(normHeader);
@@ -164,6 +181,7 @@ export function mapRows(sheets) {
  * - Same phone/email already in the CRM -> inserted but marked duplicate_of the oldest lead
  */
 export async function importLeads({ campaignId, leads, dryRun = false, ownerId = null }) {
+  const { hot } = await scoreLevels();
   const summary = { total: leads.length, inserted: 0, skippedExisting: 0, duplicates: 0, junk: 0, hot: 0 };
   if (!campaignId) {
     // preview for a campaign that does not exist yet: score only, nothing to compare against
@@ -171,7 +189,7 @@ export async function importLeads({ campaignId, leads, dryRun = false, ownerId =
     for (const lead of leads) {
       const { score, isJunk } = scoreLead({ ...lead, stage: 'new' });
       if (isJunk) summary.junk++;
-      if (score >= 70) summary.hot++;
+      if (score >= hot) summary.hot++;
     }
     return summary;
   }
@@ -193,7 +211,7 @@ export async function importLeads({ campaignId, leads, dryRun = false, ownerId =
       if (duplicateOf) summary.duplicates++;
       const { score, reasons, isJunk } = scoreLead({ ...lead, stage: 'new' });
       if (isJunk) summary.junk++;
-      if (score >= 70) summary.hot++;
+      if (score >= hot) summary.hot++;
       if (dryRun) continue;
       await conn.execute(
         `INSERT INTO leads (campaign_id, external_id, full_name, phone, phone_normalized, email, website, company, platform,

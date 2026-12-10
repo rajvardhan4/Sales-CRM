@@ -228,4 +228,42 @@ export const migrations = [
       'ALTER TABLE users ADD COLUMN temp_password TINYINT(1) NOT NULL DEFAULT 0 AFTER password_hash',
     ],
   },
+  {
+    id: 7,
+    name: 'call recordings: saved phone contacts that belong to a lead',
+    statements: [
+      // Binary collation: general ones treat different emoji as the same contact name.
+      `CREATE TABLE IF NOT EXISTS contact_links (
+        id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+        contact VARCHAR(190) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,
+        lead_id INT UNSIGNED NOT NULL,
+        created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        UNIQUE KEY uq_contact_links_contact (contact),
+        CONSTRAINT fk_contact_links_lead FOREIGN KEY (lead_id) REFERENCES leads(id) ON DELETE CASCADE
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+    ],
+  },
+  {
+    id: 8,
+    name: 'call recordings: Hinglish transcript next to the original one',
+    statements: [
+      'ALTER TABLE call_recordings ADD COLUMN transcript_original MEDIUMTEXT NULL AFTER transcript',
+      'ALTER TABLE call_recordings ADD COLUMN roman_tries TINYINT UNSIGNED NOT NULL DEFAULT 0 AFTER transcript_original',
+    ],
+  },
+  {
+    id: 9,
+    name: 'call recordings: when the Call button was pressed (matches recordings that carry only a contact name)',
+    statements: [
+      `CREATE TABLE IF NOT EXISTS call_taps (
+        id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+        lead_id INT UNSIGNED NOT NULL,
+        user_id INT UNSIGNED NULL,
+        tapped_at DATETIME NOT NULL,
+        recording_id INT UNSIGNED NULL,
+        KEY idx_call_taps_time (tapped_at),
+        CONSTRAINT fk_call_taps_lead FOREIGN KEY (lead_id) REFERENCES leads(id) ON DELETE CASCADE
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+    ],
+  },
 ];

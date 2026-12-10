@@ -1,6 +1,6 @@
 // App shell: session bootstrap, hash router, tab bar (phone) / sidebar (desktop).
 import { api, state, loadMeta, setUnauthorizedHandler, isManager, isAdmin } from './api.js';
-import { h, icon, toast, spinner, avatar } from './ui.js';
+import { h, icon, toast, spinner, avatar, closeSheets } from './ui.js';
 import { loginView, forgotView, resetView, setupView } from './views/auth.js';
 import { homeView } from './views/home.js';
 import { leadsView } from './views/leads.js';
@@ -9,7 +9,7 @@ import { reportsView } from './views/reports.js';
 import { askView } from './views/ask.js';
 import { importView } from './views/import.js';
 import { campaignsView } from './views/campaigns.js';
-import { settingsView, usersView, connectorView, passwordView, mailView, auditView } from './views/settings.js';
+import { settingsView, scoreLevelsView, usersView, connectorView, passwordView, mailView, auditView } from './views/settings.js';
 import { recordingsView, recordingView, callSettingsView } from './views/calls.js';
 
 const root = document.getElementById('root');
@@ -17,14 +17,15 @@ const root = document.getElementById('root');
 const routes = [
   [/^\/?$/, () => homeView()],
   [/^\/home$/, () => homeView()],
-  [/^\/today$/, (_m, q) => leadsView({ mode: 'today', q })],
-  [/^\/leads$/, (_m, q) => leadsView({ mode: 'all', q })],
+  [/^\/today$/, (_m, q, nav) => leadsView({ mode: 'today', q, ...nav })],
+  [/^\/leads$/, (_m, q, nav) => leadsView({ mode: 'all', q, ...nav })],
   [/^\/lead\/(\d+)$/, (m) => leadView(Number(m[1]))],
   [/^\/reports$/, (_m, q) => reportsView(q)],
   [/^\/ask$/, () => askView()],
   [/^\/import$/, () => importView()],
   [/^\/campaigns$/, () => campaignsView()],
   [/^\/settings$/, () => settingsView()],
+  [/^\/settings\/scores$/, () => scoreLevelsView()],
   [/^\/settings\/users$/, () => usersView()],
   [/^\/settings\/connector$/, () => connectorView()],
   [/^\/settings\/password$/, () => passwordView()],
@@ -47,6 +48,9 @@ const TABS = [
 let shell;
 let mainEl;
 let renderSeq = 0;
+let shownHash = null;         // page on screen
+const trail = [];             // pages before it, to notice "back"
+const scrolls = new Map();    // page → where it was scrolled to
 export const counts = { today: 0 };
 
 export function navigate(path) {
@@ -95,7 +99,7 @@ export function updateNav() {
   );
 }
 
-async function render() {
+async function render({ back = false } = {}) {
   if (!state.user) return;
   if (!shell) buildShell();
   const seq = ++renderSeq;
@@ -106,36 +110,55 @@ async function render() {
     navigate('/home');
     return;
   }
-  mainEl.replaceChildren(spinner());
+  // Keep the current page until the next one is ready (no blank flash); a thin bar shows that it is loading.
+  if (!mainEl.firstElementChild) mainEl.replaceChildren(spinner());
+  const slow = setTimeout(() => shell?.classList.add('loading'), 120);
+  const hash = location.hash;
+  const same = hash === shownHash;
   try {
-    const el = await route[1](path.match(route[0]), query);
+    const el = await route[1](path.match(route[0]), query, { back });
     if (seq !== renderSeq) return; // a newer navigation happened meanwhile
+    const top = same ? window.scrollY : back ? scrolls.get(hash) || 0 : 0;
+    if (!same) el.classList.add('page-in');
     mainEl.replaceChildren(el);
-    window.scrollTo(0, 0);
+    window.scrollTo(0, top);
+    shownHash = hash;
   } catch (e) {
     if (seq !== renderSeq) return;
     if (e.status === 401) return;
+    shownHash = null;
     mainEl.replaceChildren(h('div', { class: 'page' }, h('div', { class: 'empty' }, icon('xCircle'), h('div', { class: 'title3' }, 'Could not load'), h('div', { class: 'subhead' }, e.message))));
+  } finally {
+    clearTimeout(slow);
+    if (seq === renderSeq) shell?.classList.remove('loading');
   }
 }
 
 export function rerender() {
   render();
+  refreshCounts();
 }
 
-async function refreshCounts() {
+let countsAt = 0;
+async function refreshCounts({ maxAge = 0 } = {}) {
+  if (Date.now() - countsAt < maxAge) return;
+  countsAt = Date.now();
   try {
     const r = await api('/leads', { query: { view: 'followups', limit: 1 } });
     counts.today = r.total;
     updateNav();
-  } catch { /* ignore */ }
+  } catch { countsAt = 0; }
 }
 
 export async function onSignedIn(data) {
   state.user = data.user;
   state.csrf = data.csrfToken;
-  await loadMeta();
+  if (data.meta) state.meta = data.meta;
+  else await loadMeta();
   shell = null;
+  shownHash = null;
+  trail.length = 0;
+  scrolls.clear();
   if (!location.hash || location.hash === '#/' || location.hash === '#/login') location.hash = '/home';
   render();
   refreshCounts();
@@ -170,10 +193,18 @@ setUnauthorizedHandler(() => {
   signedOut();
 });
 
-window.addEventListener('hashchange', () => {
+history.scrollRestoration = 'manual';
+window.addEventListener('hashchange', (e) => {
   if (openResetLink()) return;
-  render();
-  if (state.user) refreshCounts();
+  closeSheets();
+  const from = new URL(e.oldURL).hash;
+  scrolls.set(from, window.scrollY);
+  const back = trail[trail.length - 1] === location.hash;
+  if (back) trail.pop();
+  else trail.push(from);
+  if (trail.length > 30) trail.shift();
+  render({ back });
+  if (state.user) refreshCounts({ maxAge: 30_000 });
 });
 
 async function boot() {

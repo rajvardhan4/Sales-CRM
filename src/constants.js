@@ -37,12 +37,6 @@ export const OUTCOME_KEYS = OUTCOMES.map((o) => o.key);
 
 export const ROLES = ['admin', 'manager', 'caller'];
 
-export function scoreLabel(score) {
-  if (score >= 70) return 'hot';
-  if (score >= 50) return 'warm';
-  return 'cold';
-}
-
 // Given the current stage and a new outcome, decide the stage the lead should move to.
 // Only moves forward through the open pipeline; closed stages (won/lost/junk) are only
 // changed by an explicit stage update, except a positive outcome can re-open a lost lead.

@@ -27,6 +27,7 @@ export async function settingsView() {
       linkRow('#/calls', 'waveform', 'bg-pink', 'Call Recordings'),
       linkRow('#/campaigns', 'megaphone', 'bg-blue', 'Campaigns'),
       linkRow('#/settings/users', 'people', 'bg-orange', isAdmin() ? 'Team & Access' : 'Team'),
+      isAdmin() ? linkRow('#/settings/scores', 'flame', 'bg-red', 'Hot, Warm & Cold', `${state.meta.scoreLevels.hot} / ${state.meta.scoreLevels.warm}`) : null,
       isAdmin() ? linkRow('#/settings/calls', 'phone', 'bg-teal', 'Call Recording Setup') : null,
       isAdmin() ? linkRow('#/settings/mail', 'mail', 'bg-blue', 'Password Reset Email') : null,
       isAdmin() ? linkRow('#/settings/audit', 'shield', 'bg-indigo', 'Security Log') : null,
@@ -65,6 +66,86 @@ async function deleteAllSheet() {
       } catch (e) { toast(e.message, 'error'); return false; }
     },
   });
+}
+
+/** Admin: from which score a lead is hot / warm / cold. Shows the effect on today's leads before saving. */
+export async function scoreLevelsView() {
+  const f = frame({ title: 'Hot, Warm & Cold', back: { href: '#/settings', label: 'Settings' } });
+  const d = await api('/score-levels');
+  const v = { hot: d.hot, warm: d.warm };
+  const total = d.scores.reduce((a, [, n]) => a + n, 0);
+
+  const bar = h('div', { class: 'pipeline levels', 'aria-hidden': 'true' });
+  const parts = ['cold', 'warm', 'hot'].map((k) => { const s = h('span', { class: `lv-${k}` }); bar.append(s); return s; });
+  const cards = {};
+  const tile = (k, label) => h('div', { class: `level ${k}` },
+    h('div', { class: 'level-name' }, label),
+    cards[k] = h('div', { class: 'level-n num' }),
+    cards[`${k}R`] = h('div', { class: 'caption' }));
+  const save = h('button', { class: 'btn mt16', type: 'button' }, 'Save');
+
+  const inputs = {};
+  function control(key, label, min, max) {
+    const range = h('input', { type: 'range', class: `range ${key}`, min, max, step: 1, value: v[key], 'aria-label': `${label} starts at score` });
+    const num = h('input', { type: 'number', class: 'level-input num', inputmode: 'numeric', min, max, value: v[key], 'aria-label': `${label} starts at score, number` });
+    const set = (raw) => {
+      const n = Math.round(Number(raw));
+      if (!Number.isFinite(n) || raw === '') return;
+      v[key] = Math.min(max, Math.max(min, n));
+      // The two limits push each other, so Hot always stays above Warm.
+      if (key === 'hot' && v.warm >= v.hot) v.warm = v.hot - 1;
+      if (key === 'warm' && v.hot <= v.warm) v.hot = v.warm + 1;
+      draw();
+    };
+    range.addEventListener('input', () => set(range.value));
+    num.addEventListener('change', () => { set(num.value); draw(); });
+    inputs[key] = { range, num };
+    return h('div', { class: 'card level-card' },
+      h('div', { class: 'hstack between' },
+        h('div', { class: 'headline' }, `${label} starts at`),
+        h('div', { class: 'hstack' }, num, h('span', { class: 'secondary' }, '/ 100'))),
+      range);
+  }
+
+  function draw() {
+    for (const k of ['hot', 'warm']) {
+      const { range } = inputs[k];
+      range.value = v[k];
+      range.style.setProperty('--p', String(((v[k] - range.min) / (range.max - range.min)) * 100));
+      if (document.activeElement !== inputs[k].num || Number(inputs[k].num.value) !== v[k]) inputs[k].num.value = v[k];
+    }
+    const n = { hot: 0, warm: 0, cold: 0 };
+    for (const [score, c] of d.scores) n[score >= v.hot ? 'hot' : score >= v.warm ? 'warm' : 'cold'] += c;
+    for (const k of ['hot', 'warm', 'cold']) cards[k].textContent = String(n[k]);
+    cards.hotR.textContent = `${v.hot} – 100`;
+    cards.warmR.textContent = `${v.warm} – ${v.hot - 1}`;
+    cards.coldR.textContent = `0 – ${v.warm - 1}`;
+    parts[0].style.width = `${v.warm}%`;
+    parts[1].style.width = `${v.hot - v.warm}%`;
+    parts[2].style.width = `${100 - v.hot}%`;
+    save.disabled = v.hot === d.hot && v.warm === d.warm;
+    reset.hidden = v.hot === d.defaults.hot && v.warm === d.defaults.warm;
+  }
+  const reset = h('button', { class: 'btn plain mt8', type: 'button', onClick: () => { Object.assign(v, d.defaults); draw(); } }, `Use ${d.defaults.hot} and ${d.defaults.warm} (standard)`);
+
+  save.addEventListener('click', async () => {
+    save.disabled = true;
+    try {
+      await api('/score-levels', { method: 'PUT', body: v });
+      await loadMeta();
+      toast('Saved');
+      rerender();
+    } catch (e) { toast(e.message, 'error'); save.disabled = false; }
+  });
+
+  f.content.append(
+    h('div', { class: 'levels-grid mt8' }, tile('hot', 'Hot'), tile('warm', 'Warm'), tile('cold', 'Cold')),
+    bar,
+    h('div', { class: 'vstack' }, control('hot', 'Hot', 2, 100), control('warm', 'Warm', 1, 99)),
+    h('div', { class: 'section-footer' }, `Counts are your ${total} leads right now. Everything under the Warm number is Cold. The score of a lead does not change, only its Hot / Warm / Cold label, for the whole team.`),
+    save, reset);
+  draw();
+  return f.el;
 }
 
 export async function passwordView() {

@@ -13,7 +13,7 @@ export function setUnauthorizedHandler(fn) {
   onUnauthorized = fn;
 }
 
-export async function api(path, { method = 'GET', body, form, query } = {}) {
+export async function api(path, { method = 'GET', body, form, query, keepalive } = {}) {
   let url = `/api${path}`;
   if (query) {
     const qs = new URLSearchParams();
@@ -31,7 +31,7 @@ export async function api(path, { method = 'GET', body, form, query } = {}) {
   }
   let res;
   try {
-    res = await fetch(url, { method, headers, body: payload, credentials: 'same-origin', cache: 'no-store' });
+    res = await fetch(url, { method, headers, body: payload, credentials: 'same-origin', cache: 'no-store', keepalive: Boolean(keepalive) });
   } catch {
     throw new ApiError(0, 'No internet connection.');
   }

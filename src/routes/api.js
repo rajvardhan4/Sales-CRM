@@ -10,6 +10,8 @@ import {
   verifyLogin, createSession, destroySession, requireAuth, requireRole, hashPassword, validatePasswordStrength,
   createApiToken, audit,
 } from '../security.js';
+import { scoreLevels, scoreLevelsForAdmin, saveScoreLevels, levelsSchema } from '../services/score-levels.js';
+import { recordCallTap } from '../services/calls.js';
 import { STAGES, OUTCOMES, ACTIVITY_TYPES, ROLES } from '../constants.js';
 import {
   listLeads, getLead, createLead, logActivity, updateLead, pipelineSummary, teamActivity, campaignReport, leadsPerDay, HttpError,
@@ -17,7 +19,7 @@ import {
 import { readSpreadsheet, mapRows, importLeads } from '../services/importer.js';
 import { config } from '../config.js';
 import { isYmd } from '../services/time.js';
-import { askAssistant, askSchema } from '../services/assistant.js';
+import { askAssistant, askSchema, askReady } from '../services/assistant.js';
 import { calls } from './calls.js';
 import { mailStatus, saveMail, removeMail, MAIL_PROVIDERS } from '../services/mailer.js';
 import { requestReset, resetPassword } from '../services/password-reset.js';
@@ -63,10 +65,22 @@ api.post('/auth/logout', ah(async (req, res) => {
   res.json({ ok: true });
 }));
 
-api.get('/auth/me', (req, res) => {
+/** Lists and settings every screen needs. */
+async function appMeta() {
+  const [campaigns, users, aiEnabled, levels] = await Promise.all([
+    query('SELECT id, name, source, is_active FROM campaigns ORDER BY is_active DESC, name'),
+    query('SELECT id, name, role FROM users WHERE is_active = 1 ORDER BY name'),
+    askReady(),
+    scoreLevels(),
+  ]);
+  return { stages: STAGES, outcomes: OUTCOMES, activityTypes: ACTIVITY_TYPES, roles: ROLES, campaigns, users, appOrigin: config.appOrigin, aiEnabled, scoreLevels: levels };
+}
+
+// meta comes along, so opening the app needs one request less.
+api.get('/auth/me', ah(async (req, res) => {
   if (!req.user) return res.status(401).json({ error: 'Please sign in.' });
-  res.json({ user: req.user, csrfToken: req.session.csrf });
-});
+  res.json({ user: req.user, csrfToken: req.session.csrf, meta: await appMeta() });
+}));
 
 // ---------- forgot password (signed out) ----------
 const forgotLimiter = rateLimit({
@@ -136,11 +150,7 @@ api.post('/setup', loginLimiter, ah(async (req, res) => {
 // everything below requires a signed-in user
 api.use(requireAuth);
 
-api.get('/meta', ah(async (req, res) => {
-  const campaigns = await query('SELECT id, name, source, is_active FROM campaigns ORDER BY is_active DESC, name');
-  const users = await query("SELECT id, name, role FROM users WHERE is_active = 1 ORDER BY name");
-  res.json({ stages: STAGES, outcomes: OUTCOMES, activityTypes: ACTIVITY_TYPES, roles: ROLES, campaigns, users, appOrigin: config.appOrigin, aiEnabled: config.ai.enabled });
-}));
+api.get('/meta', ah(async (_req, res) => res.json(await appMeta())));
 
 // ---------- call recordings (managers + admins) ----------
 api.use('/calls', calls);
@@ -181,14 +191,14 @@ api.post('/auth/password', ah(async (req, res) => {
 // ---------- dashboard ----------
 api.get('/dashboard', ah(async (req, res) => {
   const q = parse(z.object({ campaign_id: z.coerce.number().int().positive().optional() }), req.query);
-  const [summary, today, followups, perDay, ads] = await Promise.all([
+  const [summary, today, followups, perDay, ads, hot] = await Promise.all([
     pipelineSummary(req.user, q),
     teamActivity(req.user),
     listLeads(req.user, { view: 'followups', limit: 8, campaign_id: q.campaign_id }),
     leadsPerDay(req.user, { days: 30, campaign_id: q.campaign_id }),
     campaignReport(req.user, { campaign_id: q.campaign_id, group_by: 'ad_name' }),
+    listLeads(req.user, { view: 'hot', limit: 5, campaign_id: q.campaign_id }),
   ]);
-  const hot = await listLeads(req.user, { view: 'hot', limit: 5, campaign_id: q.campaign_id, owner: undefined });
   res.json({ summary, today, followups: followups.leads, followupsTotal: followups.total, hot: hot.leads, perDay, ads });
 }));
 
@@ -260,6 +270,13 @@ api.post('/leads', requireRole('admin', 'manager'), ah(async (req, res) => {
 api.get('/leads/:id', ah(async (req, res) => {
   const id = parse(z.coerce.number().int().positive(), req.params.id);
   res.json(await getLead(req.user, id));
+}));
+
+// The Call button was pressed: used to match the recording when the phone names it after a saved contact.
+api.post('/leads/:id/call-tap', ah(async (req, res) => {
+  const id = parse(z.coerce.number().int().positive(), req.params.id);
+  await recordCallTap(req.user, id);
+  res.json({ ok: true });
 }));
 
 api.post('/leads/:id/activities', ah(async (req, res) => {
@@ -455,6 +472,16 @@ api.patch('/users/:id', requireRole('admin'), ah(async (req, res) => {
 }));
 
 // ---------- password reset email (admin) ----------
+// ---------- from which score a lead is hot / warm / cold (admin) ----------
+api.get('/score-levels', requireRole('admin'), ah(async (_req, res) => res.json(await scoreLevelsForAdmin())));
+
+api.put('/score-levels', requireRole('admin'), ah(async (req, res) => {
+  const b = parse(levelsSchema, req.body);
+  await saveScoreLevels(b);
+  await audit(req, 'score_levels_saved', 'settings', null, b);
+  res.json(await scoreLevelsForAdmin());
+}));
+
 api.get('/mail', requireRole('admin'), ah(async (_req, res) => res.json(await mailStatus())));
 
 api.put('/mail', requireRole('admin'), ah(async (req, res) => {

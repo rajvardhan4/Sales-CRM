@@ -103,6 +103,28 @@ export async function listFiles(sa, folderId, sinceIso, { depth = 2, max = 500 }
   return out;
 }
 
+/** The newest contacts export (.vcf) lying directly in the folder, or null. */
+export async function findContactsFile(sa, folderId) {
+  const j = await (await driveGet(sa, '/files', {
+    q: `'${folderId}' in parents and trashed = false and not mimeType contains 'audio/' and mimeType != '${FOLDER}'`,
+    fields: 'files(id,name,size,modifiedTime)', pageSize: '100', orderBy: 'modifiedTime desc', supportsAllDrives: 'true', includeItemsFromAllDrives: 'true',
+  })).json();
+  return (j.files || []).find((f) => /\.vcf$/i.test(f.name)) || null;
+}
+
+/** A small text file as a string. */
+export async function readTextFile(sa, fileId, maxBytes) {
+  const res = await driveGet(sa, `/files/${encodeURIComponent(fileId)}`, { alt: 'media', supportsAllDrives: 'true' });
+  const parts = [];
+  let n = 0;
+  for await (const chunk of res.body) {
+    n += chunk.length;
+    if (n > maxBytes) throw new HttpError(413, 'The contacts file is too large. Export it without photos.');
+    parts.push(chunk);
+  }
+  return Buffer.concat(parts).toString('utf8');
+}
+
 /** Download a file to `dest`, refusing anything larger than maxBytes. */
 export async function downloadFile(sa, fileId, dest, maxBytes) {
   const res = await driveGet(sa, `/files/${encodeURIComponent(fileId)}`, { alt: 'media', supportsAllDrives: 'true' });

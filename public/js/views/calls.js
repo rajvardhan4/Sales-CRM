@@ -126,12 +126,18 @@ export async function recordingsView(q = {}) {
   async function showSkipped() {
     if (!isAdmin()) return;
     let calls;
-    try { ({ calls } = await api('/calls/skipped')); } catch { return; }
-    skippedWrap.replaceChildren(calls.length ? section('Calls not linked to a lead', list(...calls.map((c) => h('button', { type: 'button', class: 'row',
+    let contacts;
+    try { ({ calls, contacts } = await api('/calls/skipped')); } catch { return; }
+    skippedWrap.replaceChildren(h('div', {}, calls.length ? section('Calls not linked to a lead', list(...calls.map((c) => h('button', { type: 'button', class: 'row',
       onClick: () => pickLeadSheet({ phone: c.contact }, (r) => navigate(`/calls/${r.id}`), (leadId) => api('/calls/skipped', { method: 'POST', body: { file_id: c.file_id, lead_id: leadId } })) },
     h('div', { class: 'row-body' }, h('div', { class: 'row-title ellipsis' }, c.contact), h('div', { class: 'row-sub' }, fmtDateTime(c.called_at))),
     h('span', { class: 'row-detail link' }, 'Choose Lead'), chevron()))),
-    { footer: 'These calls are in Drive, but the file name has no number of a lead (the number is saved as a contact). Choose the lead to get the transcript. Leave personal calls alone.' }) : '');
+    { footer: 'These calls are in Drive, but the file name has no number of a lead (the number is saved as a contact). Choose the lead once: new calls from the same contact then go to that lead by themselves. Leave personal calls alone.' }) : null,
+    contacts?.length ? section('Remembered contacts', list(...contacts.map((c) => h('button', { type: 'button', class: 'row', onClick: async () => {
+      if (!(await confirmAction(`Stop sending calls from "${c.contact}" to ${c.lead_name}?`, 'Forget Contact'))) return;
+      try { await api(`/calls/contacts/${c.id}`, { method: 'DELETE' }); toast('Forgotten'); showSkipped(); } catch (e) { toast(e.message, 'error'); }
+    } }, h('div', { class: 'row-body' }, h('div', { class: 'row-title ellipsis' }, c.contact), h('div', { class: 'row-sub' }, `Calls go to ${c.lead_name}`)), chevron()))),
+    { footer: 'Tap one to stop it.' }) : null));
   }
   showSkipped();
 
@@ -158,17 +164,25 @@ function pickLeadSheet(rec, onPicked, save = (leadId) => api(`/calls/recordings/
   const q = h('input', { type: 'search', placeholder: 'Name, phone or email', value: rec.phone || '', autocomplete: 'off' });
   const results = h('div', { class: 'list mt8' });
   let seq = 0;
-  async function search() {
+  const find = (term) => api('/leads', { query: { q: term.replace(/^\+?91/, ''), limit: 15 } });
+  async function search(first = false) {
     const my = ++seq;
     const term = q.value.trim();
-    if (term.length < 2) { results.replaceChildren(); return; }
     try {
-      const r = await api('/leads', { query: { q: term.replace(/^\+?91/, ''), limit: 15 } });
+      let r = await find(term.length < 2 ? '' : term);
+      // Contact names are rarely the exact lead name ("Anup I" for Anup): try the words, then show all leads.
+      if (first === true && !r.leads.length) {
+        for (const word of [...term.split(/\s+/).filter((w) => w.length > 2).sort((a, b) => b.length - a.length).slice(0, 4), '']) {
+          r = await find(word);
+          if (my !== seq) return;
+          if (r.leads.length) { q.value = word; break; }
+        }
+      }
       if (my !== seq) return;
       results.replaceChildren(...(r.leads.length ? r.leads.map((l) => h('button', { type: 'button', class: 'row with-avatar', onClick: async () => {
         try {
           const saved = await save(l.id);
-          toast(`Linked to ${l.full_name}`);
+          toast(saved?.remembered ? `Linked. New calls from this contact go to ${l.full_name}.` : `Linked to ${l.full_name}`);
           sheet.close();
           onPicked(saved);
         } catch (e) { toast(e.message, 'error'); }
@@ -179,7 +193,7 @@ function pickLeadSheet(rec, onPicked, save = (leadId) => api(`/calls/recordings/
   let t;
   q.addEventListener('input', () => { clearTimeout(t); t = setTimeout(search, 250); });
   const sheet = openSheet({ title: 'Link to Lead', content: h('div', {}, h('div', { class: 'search mt8' }, icon('search'), q), results) });
-  search();
+  search(true);
 }
 
 function aiBy(by) {
@@ -226,7 +240,7 @@ export async function recordingView(id) {
   // lead link
   const leadRow = r.lead_id
     ? h('a', { class: 'row with-icon', href: `#/lead/${r.lead_id}` }, h('div', { class: 'row-icon bg-blue' }, icon('person')),
-      h('div', { class: 'row-body' }, h('div', { class: 'row-title' }, r.lead_name), h('div', { class: 'row-sub' }, r.match_status === 'manual' ? 'Linked by hand' : r.match_status === 'multiple' ? 'Matched by number (number is on more than one lead)' : 'Matched by phone number')),
+      h('div', { class: 'row-body' }, h('div', { class: 'row-title' }, r.lead_name), h('div', { class: 'row-sub' }, r.match_status === 'manual' ? 'Linked by hand' : r.match_status === 'contact' ? 'Matched by saved contact' : r.match_status === 'time' ? 'Matched by the time of the Call button' : r.match_status === 'multiple' ? 'Matched by number (number is on more than one lead)' : 'Matched by phone number')),
       chevron())
     : h('div', { class: 'row' }, h('div', { class: 'row-body' }, h('div', { class: 'row-title' }, 'No lead linked'),
       h('div', { class: 'row-sub' }, r.phone ? `${r.phone} is not on any lead` : 'No phone number in the file name')));
@@ -246,10 +260,16 @@ export async function recordingView(id) {
   f.content.append(section('Lead', list(leadRow, ...actions)));
 
   // transcript
+  const words = h('div', { class: 'card rec-transcript' }, r.transcript);
+  const other = r.transcript && r.transcript_original ? h('button', { class: 'section-action', type: 'button', onClick: () => {
+    const showOriginal = other.textContent === 'Original';
+    words.textContent = showOriginal ? r.transcript_original : r.transcript;
+    other.textContent = showOriginal ? 'Hinglish' : 'Original';
+  } }, 'Original') : null;
   f.content.append(section('Transcript', r.transcript
-    ? h('div', { class: 'card rec-transcript' }, r.transcript)
+    ? words
     : h('div', { class: 'card subhead secondary' }, r.status === 'failed' ? 'Transcription failed.' : 'Not transcribed yet. This happens automatically in a few minutes.'),
-  { footer: r.language ? `Language detected: ${r.language} · speech-to-text by Whisper` : null }));
+  { action: other, footer: r.language ? `Language detected: ${r.language} · speech-to-text by Whisper. Unclear words can be wrong — the audio is the proof.` : null }));
 
   if (isAdmin()) {
     f.content.append(section(null, list(h('button', { class: 'row danger', type: 'button', onClick: async () => {
@@ -425,13 +445,24 @@ export async function callSettingsView() {
     h('button', { class: 'btn small tinted mt8', type: 'button', onClick: () => addRow() }, icon('plus'), 'Add number'), saveNumbers),
   { footer: 'The SIM number(s) your team calls from (today your own, later the company SIM — just change it here). The CRM ignores these numbers when it reads the customer number from a recording.' }));
 
+  // ---- contacts export: matches recordings that are named after a saved contact ----
+  if (d.connected) {
+    const c = d.contacts;
+    f.content.append(section('Phone contacts file (optional)', h('div', { class: 'vstack' },
+      c?.error ? h('div', { class: 'notice' }, c.error) : null,
+      list(h('div', { class: 'row' }, h('div', { class: 'row-body' }, h('div', { class: 'row-title ellipsis' }, c?.file || 'Contacts file (.vcf)'),
+        h('div', { class: 'row-sub' }, c?.names ? `${c.names} names · file from ${fmtDateTime(c.at)}` : 'Not in the Drive folder yet')),
+      h('span', { class: `chip ${c?.names ? 'st-won' : ''}` }, c?.names ? 'On' : 'Off')))),
+    { footer: `Not needed when leads are called with the Call button in the CRM: the CRM then knows the lead from the time of the call. For other calls with saved contacts, on the phone: Contacts → Manage contacts → Export (.vcf), then upload that file to the Drive folder "${d.folder_name}". The CRM finds the number there and matches the lead by number. Upload a new export after saving new contacts. The contacts themselves are not stored in the CRM.` }));
+  }
+
   // ---- phone steps ----
   f.content.append(section('Each sales phone (once, 5 min)', h('div', { class: 'card subhead' }, h('ol', { class: 'rec-list' },
     h('li', {}, 'Phone app → Settings → Call recording → Always (Samsung: Record calls automatically → All calls). Pixel / Motorola / Nokia phones cannot record calls.'),
     h('li', {}, 'Install "Autosync for Google Drive" and sign in with the Gmail that owns the Drive folder.'),
     h('li', {}, `Folder pair: phone call-recordings folder (Samsung: Recordings/Call, Xiaomi: MIUI/sound_recorder/call_rec) → Drive folder "${d.folder_name || 'Client Calls'}". Sync: Upload only.`),
     h('li', {}, 'Phone Settings → Apps → Autosync → Battery → Unrestricted.'),
-    h('li', {}, 'Call leads normally. Do not save leads as phone contacts — the file name must contain the number.'))),
+    h('li', {}, 'Always call a lead with the Call button on its page in this CRM. Then the recording finds the lead even if the number is saved under any name in the phone.'))),
   { footer: 'Test: call a lead for 1 minute, wait 3–5 minutes, then open Call Recordings.' }),
   h('a', { class: 'btn gray mt16', href: '#/calls' }, 'Open Call Recordings'));
 

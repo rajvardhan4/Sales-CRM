@@ -179,6 +179,10 @@ export function toast(msg, kind = 'ok') {
 }
 
 // ---------- sheets ----------
+const openSheets = new Set();
+/** Leaving the page also closes whatever is open above it. */
+export function closeSheets() { [...openSheets].forEach((close) => close()); }
+
 /** Opens a bottom sheet. Returns { close, body }. */
 export function openSheet({ title, content, doneLabel, onDone, cancelLabel = 'Cancel' }) {
   const prevFocus = document.activeElement;
@@ -195,6 +199,7 @@ export function openSheet({ title, content, doneLabel, onDone, cancelLabel = 'Ca
   const onKey = (e) => { if (e.key === 'Escape') close(); };
   function close() {
     document.removeEventListener('keydown', onKey);
+    openSheets.delete(close);
     scrim.remove();
     document.body.style.overflow = '';
     prevFocus?.focus?.();
@@ -211,6 +216,7 @@ export function openSheet({ title, content, doneLabel, onDone, cancelLabel = 'Ca
     });
   }
   document.addEventListener('keydown', onKey);
+  openSheets.add(close);
   document.body.style.overflow = 'hidden';
   document.body.append(scrim);
   setTimeout(() => sheet.querySelector('input, textarea, select, button.option')?.focus?.(), 350);
@@ -220,7 +226,9 @@ export function openSheet({ title, content, doneLabel, onDone, cancelLabel = 'Ca
 /** iOS action sheet. actions: [{ label, destructive, onClick }] */
 export function actionSheet(title, actions) {
   return new Promise((resolve) => {
-    const close = (v) => { scrim.remove(); resolve(v); };
+    const close = (v) => { openSheets.delete(leave); scrim.remove(); resolve(v); };
+    const leave = () => close(null);
+    openSheets.add(leave);
     const group = h('div', { class: 'action-group' },
       title ? h('div', { class: 't' }, title) : null,
       actions.map((a, i) => h('button', { type: 'button', class: a.destructive ? 'destructive' : '', onClick: () => { close(i); a.onClick?.(); } }, a.label)));

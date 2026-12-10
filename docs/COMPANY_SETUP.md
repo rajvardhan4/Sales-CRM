@@ -76,7 +76,7 @@ Samsung ke hisaab se likha hai; baaki phones mein naam thode alag honge.
 6. Phone Settings → Apps → Autosync → Battery **Unrestricted**, aur **Manage app if unused → OFF**.
 
 **C. 3 rule (sabko batao)**
-1. Lead ka number phone **contacts mein save mat karo** — file ke naam mein number aana chahiye.
+1. Lead ko hamesha **CRM ke Call button** se call karo — recording usi se lead pehchanti hai, chahe number contact mein save ho.
 2. Lead **pehle CRM mein ho**, phir call karo. Normal SIM call karo, WhatsApp call record nahi hoti.
 3. Speaker OFF, shaant jagah. Awaaz saaf nahi hogi toh AI "Unclear" likhega. Customer ko bata do ki call record hoti hai.
 
@@ -112,6 +112,6 @@ Purani test leads hata kar asli sheet daalni ho toh:
 | "free limit reached" | Groq ki daily limit — CRM khud thodi der baad aage chalta hai |
 | Drive mein file hi nahi aati | Step 5.B.3 (**All files access**), phir Autosync mein 🔄 → **Sync history** dekho |
 | Drive mein der se aati hai | Step 5.B.4 (**Instant upload**) aur battery **Unrestricted** |
-| Call contact ke naam se aayi | CRM → **Call Recordings → Calls not linked to a lead → Choose Lead** |
+| Call contact ke naam se aayi | Phone contacts export (.vcf) Drive folder mein daalo, ya CRM → **Call Recordings → Calls not linked to a lead → Choose Lead** |
 | Verdict "Unclear" | Awaaz saaf nahi thi — recording khud suno aur note likho |
 | Drive full | Drive mein purani recordings delete karo — CRM mein copy alag rehti hai |

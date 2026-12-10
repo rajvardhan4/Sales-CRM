@@ -9,19 +9,20 @@ import { userFromBearer, audit } from './security.js';
 import { STAGES, OUTCOMES, ACTIVITY_TYPES } from './constants.js';
 import { logActivity, updateLead, HttpError } from './services/leads.js';
 import { localDate } from './services/time.js';
+import { scoreLevels } from './services/score-levels.js';
 import { READ_TOOLS, resolveOwner } from './services/crm-tools.js';
 
 const ok = (data) => ({ content: [{ type: 'text', text: JSON.stringify(data, null, 2) }] });
 const fail = (msg) => ({ content: [{ type: 'text', text: `Error: ${msg}` }], isError: true });
 
-function buildServer(user, req) {
+function buildServer(user, req, { hot, warm }) {
   const server = new McpServer(
     { name: 'sales-pipeline-crm', version: '1.0.0' },
     {
       instructions:
         `You are connected to the company's Sales Pipeline CRM as ${user.name} (${user.role}). ` +
         `Today is ${localDate()} (India time). Leads come from ad campaigns (mostly Meta lead forms) and are worked by telecallers. ` +
-        'Stages: ' + STAGES.map((s) => s.key).join(', ') + '. Scores are 0-100 (hot >= 70, warm 50-69, cold < 50) from rules; ' +
+        'Stages: ' + STAGES.map((s) => s.key).join(', ') + `. Scores are 0-100 (hot >= ${hot}, warm ${warm}-${hot - 1}, cold < ${warm}) from rules; ` +
         'read the lead form answers yourself to judge real intent — the revenue answer is often the form default and unreliable. ' +
         'Never invent numbers: always call a tool. Ask before logging activities or changing stages unless the user clearly asked you to.',
     },
@@ -128,7 +129,7 @@ export async function handleMcp(req, res) {
     return res.status(401).json({ jsonrpc: '2.0', error: { code: -32001, message: 'Missing or invalid access token. Create one in CRM → Settings → Claude connector.' }, id: null });
   }
   req.user = user;
-  const server = buildServer(user, req);
+  const server = buildServer(user, req, await scoreLevels());
   const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
   res.on('close', () => {
     transport.close();

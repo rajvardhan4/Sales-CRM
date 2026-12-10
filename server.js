@@ -9,6 +9,7 @@ import { migrate } from './src/migrate.js';
 import { loadSession, csrfProtect } from './src/security.js';
 import { api } from './src/routes/api.js';
 import { handleMcp } from './src/mcp.js';
+import { staticApp } from './src/static-app.js';
 import { worker } from './src/routes/worker.js';
 import { sweepRecordings } from './src/services/call-analysis.js';
 import { tickCalls } from './src/services/call-pipeline.js';
@@ -86,17 +87,7 @@ app.use('/api', apiLimiter, express.json({ limit: '200kb' }), loadSession, csrfP
 app.use('/api', (_req, res) => res.status(404).json({ error: 'Not found.' }));
 
 // ---- Static web app ----
-app.use(express.static(path.join(__dirname, 'public'), {
-  index: 'index.html',
-  maxAge: config.isProd ? '1h' : 0,
-  setHeaders: (res, filePath) => {
-    if (filePath.endsWith('index.html')) res.setHeader('Cache-Control', 'no-cache');
-  },
-}));
-app.get(/^\/(?!api|mcp|worker).*/, (_req, res) => {
-  res.setHeader('Cache-Control', 'no-cache');
-  res.sendFile(path.join(__dirname, 'public', 'index.html'));
-});
+staticApp(app, path.join(__dirname, 'public'), { isProd: config.isProd });
 
 // ---- Errors: never leak stack traces or SQL to the client ----
 // eslint-disable-next-line no-unused-vars

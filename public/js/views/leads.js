@@ -5,8 +5,9 @@ import { leadRow } from './components.js';
 import { navigate } from '../app.js';
 
 const PAGE = 40;
+const loaded = new Map(); // list address → how many rows were open, so "back" shows the same ones
 
-export async function leadsView({ mode, q }) {
+export async function leadsView({ mode, q, back = false }) {
   const isToday = mode === 'today';
   const filters = {
     q: q.q || '',
@@ -27,7 +28,7 @@ export async function leadsView({ mode, q }) {
     wide: true,
   });
 
-  const searchInput = h('input', { type: 'search', placeholder: 'Name, phone, email, website', value: filters.q, 'aria-label': 'Search leads', autocapitalize: 'none', spellcheck: 'false' });
+  const searchInput = h('input', { type: 'search', placeholder: 'Name, phone, email, website', value: filters.q, 'aria-label': 'Search leads', autocapitalize: 'none', spellcheck: 'false', enterkeyhint: 'search' });
   const countEl = h('div', { class: 'footnote secondary' });
   const listWrap = h('div', { class: 'mt12' });
   const more = h('button', { class: 'btn small gray load-more', type: 'button', hidden: true }, 'Load more');
@@ -69,18 +70,22 @@ export async function leadsView({ mode, q }) {
   let total = 0;
   let seq = 0;
   let rowsList = null;
+  let address = location.hash;
 
-  async function load(reset) {
+  async function load(reset, first = PAGE) {
     const my = ++seq;
     if (reset) {
       offset = 0;
-      listWrap.replaceChildren(spinner());
+      listWrap.classList.add('stale'); // keep the old rows, dimmed, until the new ones are here
+      if (!listWrap.firstChild) listWrap.replaceChildren(spinner());
       const qs = new URLSearchParams(Object.entries(filters).filter(([k, v]) => v && !(isToday && k === 'view' && v === 'followups')));
-      history.replaceState(null, '', `#/${isToday ? 'today' : 'leads'}${qs.toString() ? `?${qs}` : ''}`);
+      address = `#/${isToday ? 'today' : 'leads'}${qs.toString() ? `?${qs}` : ''}`;
+      history.replaceState(null, '', address);
     }
     try {
-      const r = await api('/leads', { query: { ...filters, limit: PAGE, offset } });
+      const r = await api('/leads', { query: { ...filters, limit: reset ? first : PAGE, offset } });
       if (my !== seq) return;
+      listWrap.classList.remove('stale');
       total = r.total;
       countEl.textContent = `${fmtNum(total)} lead${total === 1 ? '' : 's'}`;
       if (reset) {
@@ -96,8 +101,10 @@ export async function leadsView({ mode, q }) {
       }
       for (const l of r.leads) rowsList.append(leadRow(l, { showFollowup: filters.view === 'followups' }));
       offset += r.leads.length;
+      loaded.set(address, offset);
       more.hidden = offset >= total;
     } catch (e) {
+      listWrap.classList.remove('stale');
       if (my === seq) listWrap.replaceChildren(emptyState('xCircle', 'Could not load leads', e.message));
     }
   }
@@ -121,7 +128,8 @@ export async function leadsView({ mode, q }) {
     const stageSel = sel('stage', [['', 'Any'], ['open', 'Open (not closed)'], ...state.meta.stages.map((s) => [s.key, s.label])], filters.stage);
     const campSel = sel('campaign_id', [['', 'All campaigns'], ...state.meta.campaigns.map((c) => [c.id, c.name])], filters.campaign_id);
     const ownerSel = sel('owner', [['', 'Anyone'], ['me', 'Me'], ['unassigned', 'Unassigned'], ...(isManager() ? state.meta.users.map((u) => [String(u.id), u.name]) : [])], filters.owner);
-    const scoreSel = sel('score_label', [['', 'Any'], ['hot', 'Hot (70+)'], ['warm', 'Warm (50–69)'], ['cold', 'Cold (<50)']], filters.score_label);
+    const lv = state.meta.scoreLevels;
+    const scoreSel = sel('score_label', [['', 'Any'], ['hot', `Hot (${lv.hot}+)`], ['warm', `Warm (${lv.warm}–${lv.hot - 1})`], ['cold', `Cold (under ${lv.warm})`]], filters.score_label);
     const sortSel = sel('sort', [['', 'Newest first'], ['oldest', 'Oldest first'], ['score', 'Highest score'], ['followup', 'Follow-up time'], ['contacted', 'Recently contacted']], filters.sort);
     const row = (label, el) => h('div', { class: 'field-row' }, h('label', {}, label), el);
     openSheet({
@@ -154,7 +162,7 @@ export async function leadsView({ mode, q }) {
     f.el.append(h('button', { class: 'fab', type: 'button', 'aria-label': 'Add lead', onClick: addLeadSheet }, icon('plus')));
   }
 
-  load(true);
+  await load(true, back ? Math.min(Math.max(loaded.get(location.hash) || 0, PAGE), 200) : PAGE);
   return f.el;
 }
 

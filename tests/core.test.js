@@ -107,3 +107,23 @@ test('reads multi-sheet xlsx and csv', () => {
 test('rejects unknown file types', () => {
   assert.throws(() => readSpreadsheet(Buffer.from('x'), 'evil.exe'));
 });
+
+test('finds the header under a title and totals, and still reads plain sheets', () => {
+  const head = ['', 'Lead Status', 'Full Name', 'Phone Number', 'Work Email', 'Service Needed', 'Lead ID'];
+  const row = ['', 'New', 'Asha', '+919800000001', 'asha@example.com', 'Ads', 'X1'];
+  const designed = [['', 'SALES PIPELINE'], ['', 'Total Leads', '', 'Instagram Leads'], ['', '58', '', '48'], head, row];
+  const { leads } = mapRows([{ name: 'Sales Pipeline', rows: designed }]);
+  assert.equal(leads.length, 1);
+  assert.equal(leads[0].full_name, 'Asha');
+  assert.equal(leads[0].phone_normalized, '+919800000001');
+  assert.equal(leads[0].external_id, 'X1');
+  assert.equal(mapRows([{ name: 'Plain', rows: [head, row] }]).leads.length, 1);
+});
+
+test('hot / warm / cold follow the limits an admin sets', async () => {
+  const { scoreLabel, levelsSchema } = await import('../src/services/score-levels.js');
+  assert.deepEqual([70, 69, 50, 49].map((x) => scoreLabel(x)), ['hot', 'warm', 'warm', 'cold']);
+  assert.deepEqual([70, 85, 30, 29].map((x) => scoreLabel(x, { hot: 85, warm: 30 })), ['warm', 'hot', 'warm', 'cold']);
+  assert.ok(levelsSchema.safeParse({ hot: 80, warm: 40 }).success);
+  for (const bad of [{ hot: 50, warm: 50 }, { hot: 30, warm: 60 }, { hot: 101, warm: 5 }, { hot: 80 }]) assert.ok(!levelsSchema.safeParse(bad).success);
+});
