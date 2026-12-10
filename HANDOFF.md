@@ -88,12 +88,12 @@ src/services/score-levels.js  Hot/Warm limits set by an admin (app_settings `sco
 src/static-app.js             Serves public/ under /v/<content hash>/ (cached 1 year) + modulepreload; index.html is always fresh
 src/services/assistant-online.js  Ask AI on Groq (tool loop, null-tolerant schemas, trimmed results, backup model)
 src/services/leads.js      ALL lead/pipeline logic + role scoping (shared by API and MCP)
-src/services/importer.js   CSV/XLSX → leads: column aliasing, Meta prefix clearjun, answers JSON, dedupe, scoring
+src/services/importer.js   CSV/XLSX → leads: column aliasing, Meta prefix cleanup, answers JSON, dedupe, scoring
 src/services/xlsx.js       Safe in-memory .xlsx reader (zip-bomb guard)
 src/services/scoring.js    Rule-based 0–100 score with reasons
 src/services/time.js       "Today" in Asia/Kolkata while DB is UTC
-src/services/clearjun.js    Admin-only permanent deletes: lead, campaign + leads, team member, all data (with audio files)
-src/services/calls.js      Call recordings: settings, worker key, file-name parsing (number + time), lead matching, queue, clearjun
+src/services/cleanup.js    Admin-only permanent deletes: lead, campaign + leads, team member, all data (with audio files)
+src/services/calls.js      Call recordings: settings, worker key, file-name parsing (number + time), lead matching, queue, cleanup
 src/services/call-analysis.js  Verdict on a transcript: online AI (Groq), Claude, or local AI (Ollama on the worker PC) jobs; logs the call on the lead
 src/services/call-pipeline.js  Server-side pipeline (no PC): Google Drive folder fetch + online transcription queue (tickCalls, every 2 min)
 src/services/google-drive.js   Read-only Drive client with a service account (JWT RS256 → token; list folder, download)
@@ -461,7 +461,7 @@ My task for you now: <DESCRIBE THE TASK HERE>
 - **2026-12-09** — **Call recordings (Option A: Android phone + SIM with auto call recording; owner's number now,
   company SIM later; WhatsApp later).** Migration 2 (`app_settings`, `call_recordings`); `src/services/calls.js`,
   `src/services/call-analysis.js` (Claude structured output, no tools), `src/routes/calls.js` (`/api/calls/*`),
-  `src/routes/worker.js` (`/worker/*`, `crmw_` key), background sweep (2 min) + audio clearjun (hourly) in `server.js`;
+  `src/routes/worker.js` (`/worker/*`, `crmw_` key), background sweep (2 min) + audio cleanup (hourly) in `server.js`;
   `logActivity` now stores `meta` and returns `activityId`. Python worker `worker/transcribe.py` (faster-whisper;
   pins `av<16`; CPU default with GPU→CPU fallback). UI: Settings → Call Recordings / Call Recording Setup, recording
   detail, recordings on the lead page. New env `RECORDINGS_DIR`. Docs: worker/README.md, deploy guide, user guide.
@@ -493,7 +493,7 @@ My task for you now: <DESCRIBE THE TASK HERE>
 - **2026-12-10** — Drive calls saved under a contact name are no longer dropped silently: admins pick the lead on Call
   Recordings. Skipped calls are re-checked when their number becomes a lead. Transcription: removed the Whisper prompt
   (it was echoed as a fake transcript), drop invented segments, new rule verdict *unclear*.
-- **2026-12-10** — Admin-only permanent deletes (`src/services/clearjun.js`; `DELETE /api/leads/:id`, `/campaigns/:id`,
+- **2026-12-10** — Admin-only permanent deletes (`src/services/cleanup.js`; `DELETE /api/leads/:id`, `/campaigns/:id`,
   `/users/:id`, `POST /api/data/delete-all`), all audited; `drive_files` rows stay so deleted calls are not fetched
   again. Smoke test cleans up after itself. `docs/COMPANY_SETUP.md` rewritten from the real phone setup.
 - **2026-12-10** — **Admin login from env + forgot password.** `src/services/admin-login.js` (`ADMIN_LOGIN`, `ADMIN_PASSWORD`),

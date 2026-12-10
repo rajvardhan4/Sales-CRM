@@ -521,7 +521,7 @@ export async function failTranscript(id, error) {
 
 // ---------------- housekeeping ----------------
 /** Delete audio files of finished recordings older than keep_audio_days (transcripts stay). */
-export async function clearjunOldAudio() {
+export async function cleanupOldAudio() {
   await query('DELETE FROM call_taps WHERE tapped_at < UTC_TIMESTAMP() - INTERVAL 30 DAY');
   const s = { ...DEFAULT_SETTINGS, ...(await getSetting('calls', {})) };
   if (!s.keep_audio_days) return 0;
