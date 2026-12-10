@@ -71,6 +71,14 @@ const RULE_NO_ANSWER = {
   key_points: [], objections: [], next_step: 'Dobara call karo.', followup_in_days: 1, interest: 0, by: 'rule',
 };
 
+// A long recording with (almost) no readable words: the call may well have happened, so do not call it "no answer".
+const RULE_UNCLEAR = {
+  ...RULE_NO_ANSWER, verdict: 'unclear', outcome: null, next_step: 'Recording sunkar khud note likho, ya dobara call karo.',
+  summary: 'Awaaz saaf nahi hai, isliye AI baat samajh nahi paya. Recording khud sun lo.',
+};
+const UNCLEAR_FROM_SEC = 20;
+export const ruleVerdict = (durationSec) => ({ ...(Number(durationSec) >= UNCLEAR_FROM_SEC ? RULE_UNCLEAR : RULE_NO_ANSWER) });
+
 function buildPrompt({ transcript, lead, history, calledAt, durationSec }, maxChars) {
   const text = String(transcript || '').trim();
   return [
@@ -117,7 +125,7 @@ async function analyzeOnlineCall(params) {
 }
 
 export async function analyzeTranscript({ transcript, lead, history, calledAt, durationSec, engine = 'claude' }) {
-  if (!hasConversation(transcript)) return { ...RULE_NO_ANSWER };
+  if (!hasConversation(transcript)) return ruleVerdict(durationSec);
   if (engine === 'online') return analyzeOnlineCall({ transcript, lead, history, calledAt, durationSec });
   if (!config.ai.enabled) throw new HttpError(503, 'AI is off: add ANTHROPIC_API_KEY on the server, then press Retry.');
   const content = buildPrompt({ transcript, lead, history, calledAt, durationSec }, 60_000);
@@ -279,7 +287,7 @@ export async function claimLocalAnalysis() {
   if (!res.affectedRows) return null;
   const r = await one('SELECT * FROM call_recordings WHERE id = ?', [res.insertId]);
   if (!hasConversation(r.transcript)) {
-    await finishAnalysis(r.id, { ...RULE_NO_ANSWER });
+    await finishAnalysis(r.id, ruleVerdict(r.duration_sec));
     return null;
   }
   const { lead, history } = await loadContext(r);

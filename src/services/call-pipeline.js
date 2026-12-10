@@ -7,11 +7,12 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { query } from '../db.js';
+import { query, one } from '../db.js';
 import { HttpError } from './leads.js';
+import { normalizePhone } from './importer.js';
 import {
   AUDIO_TYPES, MAX_AUDIO_BYTES, RECORDINGS_DIR, getSetting, setSetting, createRecordings, claimNext, audioPath,
-  saveTranscript, failTranscript, groqKey, transcribeBy,
+  saveTranscript, failTranscript, groqKey, transcribeBy, parseRecordingName, contactFromName, findLeadByPhone,
 } from './calls.js';
 import { encryptSecret, decryptSecret } from './secrets.js';
 import { parseServiceAccount, folderIdFrom, getFolder, listFiles, downloadFile } from './google-drive.js';
@@ -58,6 +59,43 @@ export async function disconnectDrive() {
   await query("DELETE FROM app_settings WHERE k = 'drive'");
 }
 
+async function numberIsOnLead(fileName) {
+  const own = ((await getSetting('calls', {})).numbers || []).map((n) => n.number);
+  const { phone } = parseRecordingName(fileName, own);
+  return phone ? Boolean((await findLeadByPhone(normalizePhone(phone).normalized)).lead) : false;
+}
+
+/** Drive calls of the last 7 days that were left out because no lead could be found from the file name. */
+export async function listSkipped() {
+  if (!(await getSetting('drive', null))?.folder_id) return [];
+  const rows = await query(
+    `SELECT file_id, name, created_at FROM drive_files
+     WHERE status = 'skipped' AND created_at > UTC_TIMESTAMP() - INTERVAL 7 DAY ORDER BY created_at DESC LIMIT 50`,
+  );
+  return rows.map((r) => {
+    const { phone, calledAt } = parseRecordingName(r.name);
+    return { file_id: r.file_id, contact: phone || contactFromName(r.name) || 'Unknown', has_number: Boolean(phone), called_at: calledAt || r.created_at };
+  });
+}
+
+/** Take one skipped Drive call after all, on the lead the admin picked. Returns the recording id. */
+export async function takeSkipped(user, fileId, leadId) {
+  const row = await one("SELECT file_id, name FROM drive_files WHERE file_id = ? AND status = 'skipped'", [fileId]);
+  if (!row) throw new HttpError(404, 'This call is not in the skipped list any more.');
+  if (!(await one('SELECT id FROM leads WHERE id = ?', [leadId]))) throw new HttpError(404, 'Lead not found.');
+  const d = await driveConfig();
+  if (!d?.sa) throw new HttpError(400, 'Google Drive is not connected.');
+  const ext = path.extname(row.name).toLowerCase();
+  if (!AUDIO_TYPES[ext]) throw new HttpError(400, 'This file is not an audio file.');
+  const dest = path.join(RECORDINGS_DIR, `${crypto.randomUUID()}${ext}`);
+  const size = await downloadFile(d.sa, row.file_id, dest, MAX_AUDIO_BYTES);
+  const [r] = await createRecordings(user, [{ path: dest, originalname: row.name, size }], { source: 'drive', leadId });
+  if (!r.id) throw new HttpError(500, 'Could not save this recording.');
+  await query("UPDATE drive_files SET status = ?, note = 'lead picked by hand', recording_id = ? WHERE file_id = ?",
+    [r.status === 'created' ? 'fetched' : 'duplicate', r.id, row.file_id]);
+  return r.id;
+}
+
 let driveRunning = false;
 
 /** Take new recordings from the Drive folder. Returns how many were added. */
@@ -74,8 +112,12 @@ export async function syncDrive() {
     const files = await listFiles(d.sa, d.folder_id, new Date(floor).toISOString());
     const known = new Set();
     if (files.length) {
-      const rows = await query(`SELECT file_id FROM drive_files WHERE file_id IN (${files.map(() => '?').join(',')})`, files.map((f) => f.id));
-      rows.forEach((r) => known.add(r.file_id));
+      const rows = await query(`SELECT file_id, status, name FROM drive_files WHERE file_id IN (${files.map(() => '?').join(',')})`, files.map((f) => f.id));
+      for (const r of rows) {
+        // Skipped earlier, but its number has been added as a lead since: take it now.
+        if (r.status === 'skipped' && await numberIsOnLead(r.name)) await query("DELETE FROM drive_files WHERE file_id = ? AND status = 'skipped'", [r.file_id]);
+        else known.add(r.file_id);
+      }
     }
     let taken = 0;
     for (const f of files) {
@@ -132,7 +174,7 @@ export async function transcribeQueue(limit = ONLINE_BATCH) {
       if (!job) break;
       try {
         const a = await audioPath(job.id);
-        const t = await transcribeOnline(key, a.file, job.file_name, { language: calls.stt_language || undefined, prompt: 'Sales call in Hindi and English. Namaste, haan ji, website, WhatsApp, price, budget.' });
+        const t = await transcribeOnline(key, a.file, job.file_name, { language: calls.stt_language || undefined });
         await saveTranscript(job.id, t);
         await onlineStatus({ ok: true, error: null });
         done++;

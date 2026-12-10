@@ -182,8 +182,12 @@ same number. Transcription must be **self-hosted** (no paid speech-to-text API).
    every 2 min (`tickCalls` in `call-pipeline.js`; also after uploads/retry and on "Check now"). Files changed in the
    last 7 days (and after `since` = connect time − 24 h) in the folder + 2 levels of sub-folders; non-audio / >60 MB
    ignored; files younger than 30 s wait; each Drive file id is remembered in `drive_files` so nothing is taken twice;
-   `source='drive'` + `auto_only_leads`. Then **online transcription** (`transcribe_by`: auto/online/worker; auto =
-   online when a Groq key exists): Groq `whisper-large-v3` `verbose_json` → `[mm:ss]` lines; 3 per run; 429/5xx/network
+   `source='drive'` + `auto_only_leads`. Files without a lead's number (phone saved the call under a contact name) stay
+   `skipped` and, for 7 days, are listed to **admins only** on Call Recordings → *Calls not linked to a lead* →
+   Choose Lead (`GET/POST /api/calls/skipped`, `takeSkipped`); a skipped file whose number becomes a lead later is
+   taken automatically. Then **online transcription** (`transcribe_by`: auto/online/worker; auto =
+   online when a Groq key exists): Groq `whisper-large-v3` `verbose_json` → `[mm:ss]` lines (no `prompt`: on unclear audio Whisper echoes it as the
+   transcript; invented segments are dropped by `isRealSpeech`; unreadable calls of 20 s+ get verdict `unclear`, no outcome); 3 per run; 429/5xx/network
    → back to `pending` without using an attempt + pause (retry-after, 30 s–30 min); 413/415 (>25 MB, amr/3gp) → failed
    with a message (use the worker for those). Verdict engine `online` = Groq `openai/gpt-oss-120b` with
    `response_format: json_schema strict` (same `localAnalysisSchema`, transcript capped at 12k chars), zod-validated,
@@ -315,6 +319,10 @@ Done:
 - [x] **Add one lead by hand** (2026-12-10): Leads → + → name, number, campaign (`POST /api/leads`, managers/admins;
       a number that is already a lead opens that lead).
 
+- [x] **Real phone path tested** (2026-12-10): a real Samsung call went phone → Autosync → Drive → local CRM → Groq → lead
+      history. That call's audio was too unclear to transcribe (marked *unclear*); a clear synthetic Hinglish call
+      transcribed and was judged correctly. Still open: a clear real call, and the same on the live site.
+
 Next (in priority order):
 1. Deploy to Hostinger (follow `docs/DEPLOY_HOSTINGER.md`), create admin, import the 3 tabs, add telecallers.
 2. Connect Claude Desktop for the boss using a token (Settings → Claude Connector).
@@ -433,3 +441,6 @@ My task for you now: <DESCRIBE THE TASK HERE>
 - **2026-12-10** — Fixed the Import Leads screen (file picker did not open); the file is now checked as soon as it is
   chosen. New "Add Lead" sheet on Leads (`createLead`, `POST /api/leads`, default campaign "Added by hand"). Recordings
   folder defaults to `~/crm-recordings` in production and a bad `RECORDINGS_DIR` no longer stops the app at start.
+- **2026-12-10** — Drive calls saved under a contact name are no longer dropped silently: admins pick the lead on Call
+  Recordings. Skipped calls are re-checked when their number becomes a lead. Transcription: removed the Whisper prompt
+  (it was echoed as a fake transcript), drop invented segments, new rule verdict *unclear*.

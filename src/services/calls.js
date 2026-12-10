@@ -227,6 +227,16 @@ export function parseRecordingName(fileName, ownNumbers = []) {
   return { phone, calledAt };
 }
 
+/** "Call recording Rahul Web_261210_115300.m4a" → "Rahul Web": the saved contact the phone put in the file name. */
+export function contactFromName(fileName) {
+  let rest = String(fileName || '').replace(/\.[A-Za-z0-9]{1,5}$/, '');
+  for (const re of DATE_PATTERNS) {
+    const m = re.exec(rest);
+    if (m) { rest = `${rest.slice(0, m.index)} ${rest.slice(m.index + m[0].length)}`; break; }
+  }
+  return rest.replace(/^\s*(call\s*recording|call|recording)\b/i, '').replace(/[_\s]+/g, ' ').replace(/^[\s-]+|[\s-]+$/g, '');
+}
+
 // ---------------- matching ----------------
 export async function findLeadByPhone(normalized) {
   if (!normalized) return { lead: null, count: 0 };
@@ -274,7 +284,9 @@ export async function createRecordings(user, files, opts = {}) {
       const { phone, normalized } = rawPhone ? normalizePhone(rawPhone) : { phone: null, normalized: null };
       const modified = Number(opts.modified?.[i]);
       const calledAt = parsed.calledAt || (Number.isFinite(modified) && modified > 0 ? new Date(modified) : null);
-      const { lead, count } = await findLeadByPhone(normalized);
+      const { lead, count } = opts.leadId
+        ? { lead: await one('SELECT id, full_name FROM leads WHERE id = ?', [opts.leadId]), count: 0 }
+        : await findLeadByPhone(normalized);
       const automatic = opts.source === 'auto' || opts.source === 'drive';
       if (!lead && automatic && settings.auto_only_leads !== false) {
         fs.rmSync(f.path, { force: true });
@@ -286,7 +298,7 @@ export async function createRecordings(user, files, opts = {}) {
         `INSERT INTO call_recordings (lead_id, uploaded_by, source, company_number, phone, phone_normalized, match_status, called_at,
           file_name, content_hash, storage_key, mime, size_bytes, is_test)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        [lead?.id ?? null, user?.id ?? null, automatic ? opts.source : 'upload', company, phone, normalized, lead ? (count > 1 ? 'multiple' : 'matched') : 'unmatched',
+        [lead?.id ?? null, user?.id ?? null, automatic ? opts.source : 'upload', company, phone, normalized, lead ? (opts.leadId ? 'manual' : count > 1 ? 'multiple' : 'matched') : 'unmatched',
           calledAt, name, hash, path.basename(f.path), AUDIO_TYPES[ext] || 'application/octet-stream', f.size, opts.test ? 1 : 0],
       );
       out.push({ file: name, status: 'created', id: r.insertId, phone: normalized, lead: lead ? { id: lead.id, name: lead.full_name } : null });

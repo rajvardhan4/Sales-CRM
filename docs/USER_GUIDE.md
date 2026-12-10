@@ -44,6 +44,8 @@ Lead screen se **Call** dabao — call company SIM se jayegi aur phone khud reco
   (ek saath 20 files tak).
 - File ke naam mein customer ka number hota hai, isliye CRM khud sahi lead se jod deta hai.
   Agar number nahi mila toh recording kholo → **Link to a lead…**
+- **Drive ki call contact ke naam se aayi** (file mein number nahi): admin **Settings → Call Recordings →
+  Calls not linked to a lead → Choose Lead** se lead chune, transcript 1–2 minute mein aa jata hai.
 - Kuch minute mein transcript aata hai, phir AI batata hai: **Hot / Follow up / Not interested**, short summary,
   customer ki objections, next step — aur ye sab lead ki **History** mein likh deta hai, follow-up date ke saath.
 - Sirf test karna hai? **Test only** on karke upload karo — lead par kuch nahi likha jayega.

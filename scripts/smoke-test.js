@@ -135,6 +135,7 @@ ok(cl.data.total === 2, 'caller only sees unassigned + own leads');
 ok((await caller.req('GET', `/api/leads/${best.id}`)).status === 404, "caller cannot open another person's lead");
 ok((await caller.req('GET', '/api/users')).status === 403, 'caller cannot list users');
 ok((await caller.req('POST', '/api/import', { form: mkForm(true, 'x') })).status === 403, 'caller cannot import');
+ok((await caller.req('GET', '/api/calls/skipped')).status === 403, 'caller cannot see unlinked Drive calls');
 ok((await caller.req('POST', '/api/leads', { body: { full_name: 'x', phone: '9000000001' } })).status === 403, 'caller cannot add leads');
 ok((await admin.req('POST', '/api/leads', { body: { full_name: 'x', phone: '12ab34567' } })).status === 400, 'add lead rejects a bad number');
 const sameNo = await admin.req('POST', '/api/leads', { body: { full_name: 'Smoke Again', phone: '9000000001', campaign_id: campaignId } });

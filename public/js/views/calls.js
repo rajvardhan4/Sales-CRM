@@ -119,7 +119,21 @@ export async function recordingsView(q = {}) {
   const seg = h('div', { class: 'segmented mt16' }, [['all', 'All'], ['hot', 'Hot'], ['unmatched', 'No lead'], ['pending', 'In progress'], ['failed', 'Failed']]
     .map(([k, label]) => h('button', { type: 'button', class: k === filter ? 'on' : '', onClick: () => navigate(`/calls${k === 'all' ? '' : `?filter=${k}`}`) }, label)));
   const listWrap = h('div');
-  f.content.append(seg, listWrap);
+  const skippedWrap = h('div');
+  f.content.append(skippedWrap, seg, listWrap);
+
+  // Drive calls saved under a contact name: the admin picks the lead.
+  async function showSkipped() {
+    if (!isAdmin()) return;
+    let calls;
+    try { ({ calls } = await api('/calls/skipped')); } catch { return; }
+    skippedWrap.replaceChildren(calls.length ? section('Calls not linked to a lead', list(...calls.map((c) => h('button', { type: 'button', class: 'row',
+      onClick: () => pickLeadSheet({ phone: c.contact }, (r) => navigate(`/calls/${r.id}`), (leadId) => api('/calls/skipped', { method: 'POST', body: { file_id: c.file_id, lead_id: leadId } })) },
+    h('div', { class: 'row-body' }, h('div', { class: 'row-title ellipsis' }, c.contact), h('div', { class: 'row-sub' }, fmtDateTime(c.called_at))),
+    h('span', { class: 'row-detail link' }, 'Choose Lead'), chevron()))),
+    { footer: 'These calls are in Drive, but the file name has no number of a lead (the number is saved as a contact). Choose the lead to get the transcript. Leave personal calls alone.' }) : '');
+  }
+  showSkipped();
 
   let timer = null;
   async function refresh() {
@@ -139,7 +153,8 @@ export async function recordingsView(q = {}) {
 }
 
 // ---------------- detail ----------------
-function pickLeadSheet(rec, onPicked) {
+/** Search a lead and pick it. `save(leadId)` stores the choice (default: link recording rec.id). */
+function pickLeadSheet(rec, onPicked, save = (leadId) => api(`/calls/recordings/${rec.id}`, { method: 'PATCH', body: { lead_id: leadId } })) {
   const q = h('input', { type: 'search', placeholder: 'Name, phone or email', value: rec.phone || '', autocomplete: 'off' });
   const results = h('div', { class: 'list mt8' });
   let seq = 0;
@@ -152,10 +167,10 @@ function pickLeadSheet(rec, onPicked) {
       if (my !== seq) return;
       results.replaceChildren(...(r.leads.length ? r.leads.map((l) => h('button', { type: 'button', class: 'row with-avatar', onClick: async () => {
         try {
-          await api(`/calls/recordings/${rec.id}`, { method: 'PATCH', body: { lead_id: l.id } });
+          const saved = await save(l.id);
           toast(`Linked to ${l.full_name}`);
           sheet.close();
-          onPicked();
+          onPicked(saved);
         } catch (e) { toast(e.message, 'error'); }
       } }, avatar(l.full_name), h('div', { class: 'row-body' }, h('div', { class: 'row-title' }, l.full_name), h('div', { class: 'row-sub' }, [l.phone, l.campaign_name].filter(Boolean).join(' · ')))))
         : [h('div', { class: 'row' }, h('div', { class: 'row-body secondary' }, 'No leads found'))]));
@@ -169,7 +184,7 @@ function pickLeadSheet(rec, onPicked) {
 
 function aiBy(by) {
   if (!by) return null;
-  if (by === 'rule') return 'No talk on the call (no AI needed)';
+  if (by === 'rule') return 'No clear talk in the recording (no AI needed)';
   if (by.startsWith('online')) return 'By online AI (Groq)';
   if (by.startsWith('local')) return `By local AI${by.includes(':') ? ` (${by.slice(by.indexOf(':') + 1)})` : ''}`;
   return 'By Claude';

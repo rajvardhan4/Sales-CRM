@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import { encryptSecret, decryptSecret } from '../src/services/secrets.js';
+import { isRealSpeech } from '../src/services/online-ai.js';
 import { folderIdFrom, parseServiceAccount } from '../src/services/google-drive.js';
 
 test('admin secrets are encrypted and tamper-proof', () => {
@@ -26,4 +27,19 @@ test('only real service-account keys are accepted', () => {
   assert.throws(() => parseServiceAccount('{not json'));
   assert.throws(() => parseServiceAccount({ ...sa, type: 'authorized_user' }));
   assert.throws(() => parseServiceAccount({ ...sa, private_key: '-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----' }));
+});
+
+test('invented speech on noisy audio is dropped, clear speech is kept', () => {
+  assert.equal(isRealSpeech({ no_speech_prob: 0.54, avg_logprob: -0.97 }), false);
+  assert.equal(isRealSpeech({ no_speech_prob: 0.54, avg_logprob: -0.2 }), true);
+  assert.equal(isRealSpeech({ no_speech_prob: 0.02, avg_logprob: -0.8 }), true);
+  assert.equal(isRealSpeech({}), true);
+});
+
+test('a long unreadable call is "unclear", a short empty one is "no answer"', async () => {
+  const { ruleVerdict } = await import('../src/services/call-analysis.js');
+  assert.equal(ruleVerdict(29).verdict, 'unclear');
+  assert.equal(ruleVerdict(29).outcome, null);
+  assert.equal(ruleVerdict(6).verdict, 'no_answer');
+  assert.equal(ruleVerdict(null).verdict, 'no_answer');
 });

@@ -11,7 +11,7 @@ import {
   listRecordings, getRecording, audioPath, assignLead, retryRecording, deleteRecording,
 } from '../services/calls.js';
 import { processRecording, logRecordingOnLead } from '../services/call-analysis.js';
-import { connectDrive, disconnectDrive, tickCalls } from '../services/call-pipeline.js';
+import { connectDrive, disconnectDrive, tickCalls, listSkipped, takeSkipped } from '../services/call-pipeline.js';
 import { checkGroqKey } from '../services/online-ai.js';
 
 const kick = () => tickCalls().catch((e) => console.error('tickCalls', e));
@@ -79,6 +79,20 @@ calls.delete('/drive', requireRole('admin'), ah(async (req, res) => {
   await disconnectDrive();
   await audit(req, 'drive_disconnected', 'settings', 'drive');
   res.json(await getCallSettings());
+}));
+
+// Drive calls left out because the file name had no lead's number. Admin only: the names can be personal contacts.
+calls.get('/skipped', requireRole('admin'), ah(async (_req, res) => res.json({ calls: await listSkipped() })));
+
+calls.post('/skipped', requireRole('admin'), ah(async (req, res) => {
+  const body = parse(z.object({
+    file_id: z.string().regex(/^[A-Za-z0-9_-]{5,128}$/),
+    lead_id: z.number().int().positive(),
+  }).strict(), req.body);
+  const rid = await takeSkipped(req.user, body.file_id, body.lead_id);
+  await audit(req, 'recording_take_skipped', 'call_recording', rid, { lead_id: body.lead_id });
+  kick();
+  res.json({ id: rid });
 }));
 
 calls.post('/check-now', ah(async (_req, res) => {

@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 process.env.DB_USER ||= 'test';
 process.env.DB_NAME ||= 'test';
-const { parseRecordingName } = await import('../src/services/calls.js');
+const { parseRecordingName, contactFromName } = await import('../src/services/calls.js');
 
 const ist = (s) => new Date(`${s}+05:30`).toISOString();
 
@@ -27,6 +27,12 @@ test('skips the company own number and names without a number', () => {
   assert.equal(n.phone, null);
   assert.ok(n.calledAt);
   assert.deepEqual(parseRecordingName('voice note.ogg'), { phone: null, calledAt: null });
+});
+
+test('contact name is read when the phone saved the call under a contact', () => {
+  assert.equal(contactFromName('Call recording Rahul Web_261210_115300.m4a'), 'Rahul Web');
+  assert.equal(contactFromName('Call Asha K_261210_115300.m4a'), 'Asha K');
+  assert.equal(contactFromName('Callum Roy_20261209143210.m4a'), 'Callum Roy');
 });
 
 test('local AI schema: reasoning fields first, no huge integer bounds', async () => {

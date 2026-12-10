@@ -52,8 +52,12 @@ export async function checkGroqKey(key) {
 
 const mmss = (s) => `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 
-/** Speech → text. Returns { text: "[mm:ss] …" lines, language, duration_sec }. */
-export async function transcribeOnline(key, file, fileName, { language, prompt } = {}) {
+/** Whisper invents words when the sound is noise or too faint; its own scores give that away. */
+export const isRealSpeech = (seg) => !(Number(seg.no_speech_prob) > 0.5 && Number(seg.avg_logprob) < -0.5);
+
+/** Speech → text. No "prompt" is sent: on unclear audio Whisper returns the prompt itself as the transcript.
+ *  Returns { text: "[mm:ss] …" lines, language, duration_sec }. */
+export async function transcribeOnline(key, file, fileName, { language } = {}) {
   const ext = path.extname(fileName || file).toLowerCase();
   const sendExt = GROQ_EXT[ext];
   if (!sendExt) throw new HttpError(415, `Online transcription cannot read ${ext || 'this'} files. Set the phone to record in m4a/mp3, or use the worker PC.`);
@@ -65,11 +69,10 @@ export async function transcribeOnline(key, file, fileName, { language, prompt }
   form.append('response_format', 'verbose_json');
   form.append('temperature', '0');
   if (language) form.append('language', language);
-  if (prompt) form.append('prompt', prompt.slice(0, 600));
   const out = await groqFetch(key, '/audio/transcriptions', { method: 'POST', body: form }, 300_000);
   const segs = Array.isArray(out.segments) ? out.segments : [];
   const text = segs.length
-    ? segs.map((s) => ({ t: Number(s.start) || 0, x: String(s.text || '').trim() })).filter((s) => s.x).map((s) => `[${mmss(s.t)}] ${s.x}`).join('\n')
+    ? segs.filter(isRealSpeech).map((s) => ({ t: Number(s.start) || 0, x: String(s.text || '').trim() })).filter((s) => s.x).map((s) => `[${mmss(s.t)}] ${s.x}`).join('\n')
     : String(out.text || '').trim();
   const lastEnd = segs.length ? Number(segs[segs.length - 1].end) || 0 : 0;
   return {
