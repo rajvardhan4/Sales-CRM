@@ -89,6 +89,7 @@ src/services/importer.js   CSV/XLSX → leads: column aliasing, Meta prefix clea
 src/services/xlsx.js       Safe in-memory .xlsx reader (zip-bomb guard)
 src/services/scoring.js    Rule-based 0–100 score with reasons
 src/services/time.js       "Today" in Asia/Kolkata while DB is UTC
+src/services/cleanup.js    Admin-only permanent deletes: lead, campaign + leads, team member, all data (with audio files)
 src/services/calls.js      Call recordings: settings, worker key, file-name parsing (number + time), lead matching, queue, cleanup
 src/services/call-analysis.js  Verdict on a transcript: online AI (Groq), Claude, or local AI (Ollama on the worker PC) jobs; logs the call on the lead
 src/services/call-pipeline.js  Server-side pipeline (no PC): Google Drive folder fetch + online transcription queue (tickCalls, every 2 min)
@@ -211,7 +212,7 @@ npm run create-admin -- --email you@company.com --name "Your Name"
 npm run import -- "path/to/leads.xlsx" --campaign "D2C Growth Calls – Meta"   # optional, or use the Import screen
 npm run dev                     # http://localhost:3000
 npm test                        # unit tests (no DB needed)
-# End-to-end (server running, synthetic data only — creates "Smoke Test …" campaigns; delete them afterwards):
+# End-to-end (server running, synthetic data only — deletes everything it created at the end):
 SMOKE_EMAIL=you@company.com SMOKE_PASSWORD=... node scripts/smoke-test.js http://localhost:3000
 ```
 No Docker? Download the official MySQL ZIP (cdn.mysql.com → mysql-8.4.x-winx64.zip), then
@@ -322,6 +323,10 @@ Done:
 - [x] **Real phone path tested** (2026-12-10): a real Samsung call went phone → Autosync → Drive → local CRM → Groq → lead
       history. That call's audio was too unclear to transcribe (marked *unclear*); a clear synthetic Hinglish call
       transcribed and was judged correctly. Still open: a clear real call, and the same on the live site.
+
+- [x] **Admin deletes** (2026-12-10): lead, campaign with its leads, team member, and Settings → *Delete All Leads & Calls*
+      (server also requires `confirm: 'DELETE'`). Local sheet data cleared on the owner's request (JSON backup in the
+      git-ignored `data/backups/`); the owner imports the sheet again on the live site.
 
 Next (in priority order):
 1. Deploy to Hostinger (follow `docs/DEPLOY_HOSTINGER.md`), create admin, import the 3 tabs, add telecallers.
@@ -444,3 +449,6 @@ My task for you now: <DESCRIBE THE TASK HERE>
 - **2026-12-10** — Drive calls saved under a contact name are no longer dropped silently: admins pick the lead on Call
   Recordings. Skipped calls are re-checked when their number becomes a lead. Transcription: removed the Whisper prompt
   (it was echoed as a fake transcript), drop invented segments, new rule verdict *unclear*.
+- **2026-12-10** — Admin-only permanent deletes (`src/services/cleanup.js`; `DELETE /api/leads/:id`, `/campaigns/:id`,
+  `/users/:id`, `POST /api/data/delete-all`), all audited; `drive_files` rows stay so deleted calls are not fetched
+  again. Smoke test cleans up after itself. `docs/COMPANY_SETUP.md` rewritten from the real phone setup.

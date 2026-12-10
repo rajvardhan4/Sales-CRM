@@ -22,6 +22,17 @@
 - **Settings → Team:** naye caller add karo. **Auto-assign** se unassigned leads callers mein baant do.
 - **Leads → ⬇︎** se filter ki hui leads CSV mein export kar sakte ho.
 
+## Delete karna (sirf admin) — wapas nahi aata
+| Kya | Kahan |
+|---|---|
+| Ek lead | Lead kholo → sabse neeche **Delete Lead** |
+| Poori sheet (campaign + uski leads) | Settings → Campaigns → **Edit** → **Delete Campaign and Its Leads** |
+| Ek recording | Recording kholo → **Delete Recording** |
+| Team member | Settings → Team & Access → member → **Delete Member** |
+| Sab leads aur calls ek saath | Settings → **Delete All Leads & Calls** → `DELETE` likho |
+
+Lead ke saath uski history aur call recordings bhi delete hoti hain. Pehle CSV export kar lena achha hai.
+
 ## Ask AI (CRM ke andar)
 **Ask AI** tab kholo aur Hindi / Hinglish / English mein seedha poochho:
 - "Aaj kis kis ko call karna hai?" · "Kaunse hot leads ko abhi tak call nahi hua?"

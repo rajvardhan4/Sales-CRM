@@ -51,6 +51,13 @@ Hostinger panel labels change from time to time — if a button is named slightl
   as soon as you choose it). One lead by hand: Leads → **+**.
 - Re-importing the same file later is safe (existing leads are skipped), so you can import a fresh export every week.
 
+- Start over: Settings → **Delete All Leads & Calls** (admin, type `DELETE`). Leads are in the database, never in the zip.
+
+### 4b. Update to a new version
+1. Upload the new `deploy/sales-crm.zip` to the same Node.js app (entry file `server.js`). Leads, team and settings are
+   in MySQL and stay; new tables are created on start.
+2. Add any new environment variables, then **Restart**. Hard-refresh the browser (Ctrl+F5).
+
 ### 5. Add the team
 Settings → **Team & Access** → `+` → name, email, role (Caller / Manager / Admin), temporary password.
 Then **Auto-assign leads** on the same screen to distribute unassigned leads.

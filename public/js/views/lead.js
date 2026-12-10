@@ -1,8 +1,8 @@
-import { api, state, isManager, stageLabel, outcomeLabel } from '../api.js';
-import { h, icon, chevron, avatar, fmtDateTime, relTime, isOverdue, openSheet, toast, copyText, actionSheet } from '../ui.js';
+import { api, state, isManager, isAdmin, stageLabel, outcomeLabel } from '../api.js';
+import { h, icon, chevron, avatar, fmtDateTime, relTime, isOverdue, openSheet, toast, copyText, actionSheet, confirmAction } from '../ui.js';
 import { frame, section, list } from './frame.js';
 import { stageChip, scoreChip, logActivitySheet, followupPicker, ownerName } from './components.js';
-import { rerender } from '../app.js';
+import { rerender, navigate } from '../app.js';
 import { leadRecordingsSection } from './calls.js';
 
 const TYPE_STYLE = {
@@ -170,6 +170,17 @@ export async function leadView(id) {
     f.content.append(section('Same person elsewhere', list(...l.duplicates.map((d) => h('a', { class: 'row', href: `#/lead/${d.id}` },
       h('div', { class: 'row-body' }, h('div', { class: 'row-title' }, d.full_name), h('div', { class: 'row-sub' }, `${d.campaign_name} · ${stageLabel(d.stage)}`)), chevron()))),
     { footer: 'Leads with the same phone or email.' }));
+  }
+
+  if (isAdmin()) {
+    f.content.append(section(null, list(h('button', { class: 'row danger', type: 'button', onClick: async () => {
+      if (!(await confirmAction('Delete this lead with its history and call recordings? This cannot be undone.', 'Delete Lead'))) return;
+      try {
+        await api(`/leads/${l.id}`, { method: 'DELETE' });
+        toast('Lead deleted');
+        navigate('/leads');
+      } catch (e) { toast(e.message, 'error'); }
+    } }, h('div', { class: 'row-body' }, h('div', { class: 'row-title' }, 'Delete Lead'))))));
   }
 
   // more menu

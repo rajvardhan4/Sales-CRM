@@ -1,5 +1,5 @@
-import { api, loadMeta, isManager } from '../api.js';
-import { h, icon, toast, fmtNum, fmtDate, openSheet, emptyState, chevron } from '../ui.js';
+import { api, loadMeta, isManager, isAdmin } from '../api.js';
+import { h, icon, toast, fmtNum, fmtDate, openSheet, emptyState, chevron, confirmAction } from '../ui.js';
 import { frame, section, list } from './frame.js';
 import { rerender } from '../app.js';
 
@@ -11,7 +11,7 @@ function campaignSheet(c) {
   source.value = c?.source || 'meta';
   const desc = h('textarea', { placeholder: 'Offer, target audience, notes for callers…', maxlength: '2000', rows: '4' }, c?.description || '');
   const active = h('input', { type: 'checkbox', checked: c ? Boolean(c.is_active) : true, 'aria-label': 'Active' });
-  openSheet({
+  const sheet = openSheet({
     title: c ? 'Edit Campaign' : 'New Campaign',
     doneLabel: 'Save',
     content: h('div', {},
@@ -19,7 +19,17 @@ function campaignSheet(c) {
         h('div', { class: 'field-row' }, h('label', {}, 'Name'), name),
         h('div', { class: 'field-row' }, h('label', {}, 'Source'), source),
         h('div', { class: 'field-row' }, h('label', {}, 'Active'), h('div', { class: 'grow' }), h('label', { class: 'switch' }, active, h('span')))),
-      h('section', { class: 'section' }, h('div', { class: 'section-header' }, 'Description'), h('div', { class: 'list' }, h('div', { class: 'field-row' }, desc)))),
+      h('section', { class: 'section' }, h('div', { class: 'section-header' }, 'Description'), h('div', { class: 'list' }, h('div', { class: 'field-row' }, desc))),
+      c && isAdmin() ? section(null, list(h('button', { class: 'row danger', type: 'button', onClick: async () => {
+        sheet.close();
+        if (!(await confirmAction(`Delete "${c.name}" with its ${fmtNum(c.leads)} leads, their history and call recordings? This cannot be undone.`, 'Delete Campaign'))) return;
+        try {
+          const r = await api(`/campaigns/${c.id}`, { method: 'DELETE' });
+          await loadMeta();
+          toast(`Deleted ${fmtNum(r.leads)} leads`);
+          rerender();
+        } catch (e) { toast(e.message, 'error'); }
+      } }, h('div', { class: 'row-body' }, h('div', { class: 'row-title' }, 'Delete Campaign and Its Leads'))))) : null),
     onDone: async () => {
       const body = { name: name.value.trim(), source: source.value, description: desc.value.trim() || null, is_active: active.checked };
       try {

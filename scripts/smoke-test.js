@@ -135,6 +135,10 @@ ok(cl.data.total === 2, 'caller only sees unassigned + own leads');
 ok((await caller.req('GET', `/api/leads/${best.id}`)).status === 404, "caller cannot open another person's lead");
 ok((await caller.req('GET', '/api/users')).status === 403, 'caller cannot list users');
 ok((await caller.req('POST', '/api/import', { form: mkForm(true, 'x') })).status === 403, 'caller cannot import');
+ok((await caller.req('DELETE', `/api/leads/${best.id}`)).status === 403, 'caller cannot delete a lead');
+ok((await caller.req('DELETE', `/api/campaigns/${campaignId}`)).status === 403, 'caller cannot delete a campaign');
+ok((await caller.req('POST', '/api/data/delete-all', { body: { confirm: 'DELETE' } })).status === 403, 'caller cannot delete all data');
+ok((await admin.req('POST', '/api/data/delete-all', { body: {} })).status === 400, 'delete all needs the confirm word');
 ok((await caller.req('GET', '/api/calls/skipped')).status === 403, 'caller cannot see unlinked Drive calls');
 ok((await caller.req('POST', '/api/leads', { body: { full_name: 'x', phone: '9000000001' } })).status === 403, 'caller cannot add leads');
 ok((await admin.req('POST', '/api/leads', { body: { full_name: 'x', phone: '12ab34567' } })).status === 400, 'add lead rejects a bad number');
@@ -180,6 +184,14 @@ ok((await caller.req('GET', '/api/leads')).status === 401, 'disabled user is sig
 const exp = await fetch(`${BASE}/api/leads/export.csv?campaign_id=${campaignId}`, { headers: { Cookie: admin.cookie } });
 const expText = await exp.text();
 ok(exp.status === 200 && expText.includes('Smoke Alpha'), 'CSV export');
+
+// deletes — also cleans up everything this test created
+const worstDel = await admin.req('DELETE', `/api/leads/${worst.id}`);
+ok(worstDel.status === 200 && (await admin.req('GET', `/api/leads/${worst.id}`)).status === 404, 'admin deletes one lead');
+const campDel = await admin.req('DELETE', `/api/campaigns/${campaignId}`);
+ok(campDel.status === 200 && campDel.data.leads === 2, 'admin deletes a campaign with its leads');
+ok((await admin.req('DELETE', `/api/users/${cu.data.id}`)).status === 200, 'admin deletes a team member');
+ok((await admin.req('DELETE', `/api/users/${li.data.user.id}`)).status === 400, 'admin cannot delete their own account');
 
 const lo = await admin.req('POST', '/api/auth/logout');
 ok(lo.status === 200 && (await admin.req('GET', '/api/leads')).status === 401, 'logout ends session');

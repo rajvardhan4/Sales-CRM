@@ -30,12 +30,39 @@ export async function settingsView() {
       isAdmin() ? linkRow('#/settings/audit', 'shield', 'bg-indigo', 'Security Log') : null,
     )));
   }
+  if (isAdmin()) {
+    f.content.append(section('Danger zone', list(h('button', { class: 'row danger', type: 'button', onClick: deleteAllSheet },
+      h('div', { class: 'row-body' }, h('div', { class: 'row-title' }, 'Delete All Leads & Calls')))),
+    { footer: 'Empties the CRM for a fresh start. Team, settings, Google Drive and keys stay.' }));
+  }
   f.content.append(section(null, list(h('button', { class: 'row danger', type: 'button', onClick: async () => {
     if (!(await confirmAction('Sign out of Sales Pipeline?', 'Sign Out'))) return;
     try { await api('/auth/logout', { method: 'POST' }); } catch { /* ignore */ }
     signedOut();
   } }, h('div', { class: 'row-body' }, h('div', { class: 'row-title' }, 'Sign Out'))))));
   return f.el;
+}
+
+async function deleteAllSheet() {
+  let n;
+  try { n = await api('/data/counts'); } catch (e) { toast(e.message, 'error'); return; }
+  const word = h('input', { id: 'del-word', placeholder: 'DELETE', maxlength: '10', autocomplete: 'off', autocapitalize: 'characters' });
+  openSheet({
+    title: 'Delete All',
+    doneLabel: 'Delete',
+    content: h('div', {},
+      h('div', { class: 'card mt8' }, `This deletes ${n.leads} leads with their history, ${n.campaigns} campaigns and ${n.recordings} call recordings. It cannot be undone. Export a CSV from Leads first if you may need the data.`),
+      h('div', { class: 'list mt16' }, h('div', { class: 'field-row' }, h('label', { for: 'del-word' }, 'Type DELETE'), word))),
+    onDone: async () => {
+      if (word.value.trim().toUpperCase() !== 'DELETE') { toast('Type DELETE to confirm', 'error'); return false; }
+      try {
+        const r = await api('/data/delete-all', { method: 'POST', body: { confirm: 'DELETE' } });
+        await loadMeta();
+        toast(`Deleted ${r.leads} leads`);
+        rerender();
+      } catch (e) { toast(e.message, 'error'); return false; }
+    },
+  });
 }
 
 export async function passwordView() {
@@ -67,7 +94,7 @@ function userSheet(user) {
   role.value = user?.role || 'caller';
   const pw = h('input', { type: 'password', placeholder: user ? 'Leave empty to keep' : '10+ chars, letters & numbers', autocomplete: 'new-password' });
   const active = h('input', { type: 'checkbox', checked: user ? Boolean(user.is_active) : true });
-  openSheet({
+  const sheet = openSheet({
     title: user ? 'Edit Member' : 'Add Member',
     doneLabel: 'Save',
     content: h('div', {},
@@ -77,7 +104,17 @@ function userSheet(user) {
         h('div', { class: 'field-row' }, h('label', {}, 'Role'), role),
         h('div', { class: 'field-row' }, h('label', {}, 'Password'), passwordField(pw)),
         user ? h('div', { class: 'field-row' }, h('label', {}, 'Active'), h('div', { class: 'grow' }), h('label', { class: 'switch' }, active, h('span'))) : null),
-      h('div', { class: 'section-footer' }, 'Callers see their own leads and unassigned leads. Managers see everything, import leads and see reports. Admins also manage the team. Share the password privately; they can change it in Settings.')),
+      h('div', { class: 'section-footer' }, 'Callers see their own leads and unassigned leads. Managers see everything, import leads and see reports. Admins also manage the team. Share the password privately; they can change it in Settings.'),
+      user && user.id !== state.user.id ? section(null, list(h('button', { class: 'row danger', type: 'button', onClick: async () => {
+        sheet.close();
+        if (!(await confirmAction(`Delete ${user.name}? Their leads become unassigned; their notes stay. This cannot be undone.`, 'Delete Member'))) return;
+        try {
+          await api(`/users/${user.id}`, { method: 'DELETE' });
+          await loadMeta();
+          toast('Member deleted');
+          rerender();
+        } catch (e) { toast(e.message, 'error'); }
+      } }, h('div', { class: 'row-body' }, h('div', { class: 'row-title' }, 'Delete Member'))))) : null),
     onDone: async () => {
       try {
         if (user) {

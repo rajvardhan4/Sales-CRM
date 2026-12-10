@@ -19,6 +19,7 @@ import { config } from '../config.js';
 import { isYmd } from '../services/time.js';
 import { askAssistant, askSchema } from '../services/assistant.js';
 import { calls } from './calls.js';
+import { deleteLead, deleteCampaign, deleteUser, deleteAllData, dataCounts } from '../services/cleanup.js';
 
 export const api = express.Router();
 
@@ -419,6 +420,39 @@ api.patch('/users/:id', requireRole('admin'), ah(async (req, res) => {
   }
   await audit(req, 'user_updated', 'user', id, { fields: Object.keys(b).filter((k) => k !== 'password'), password_reset: Boolean(b.password) });
   res.json({ ok: true });
+}));
+
+// ---------- permanent deletes (admin) ----------
+const rowId = (req) => parse(z.coerce.number().int().positive(), req.params.id);
+
+api.delete('/leads/:id', requireRole('admin'), ah(async (req, res) => {
+  const id = rowId(req);
+  const r = await deleteLead(id);
+  await audit(req, 'lead_deleted', 'lead', id, r);
+  res.json({ ok: true });
+}));
+
+api.delete('/campaigns/:id', requireRole('admin'), ah(async (req, res) => {
+  const id = rowId(req);
+  const r = await deleteCampaign(id);
+  await audit(req, 'campaign_deleted', 'campaign', id, r);
+  res.json(r);
+}));
+
+api.delete('/users/:id', requireRole('admin'), ah(async (req, res) => {
+  const id = rowId(req);
+  await deleteUser(id, req.user.id);
+  await audit(req, 'user_deleted', 'user', id);
+  res.json({ ok: true });
+}));
+
+api.get('/data/counts', requireRole('admin'), ah(async (_req, res) => res.json(await dataCounts())));
+
+api.post('/data/delete-all', requireRole('admin'), ah(async (req, res) => {
+  parse(z.object({ confirm: z.literal('DELETE') }).strict(), req.body);
+  const r = await deleteAllData();
+  await audit(req, 'all_data_deleted', 'data', null, r);
+  res.json(r);
 }));
 
 // ---------- personal access tokens (for Claude / MCP) ----------

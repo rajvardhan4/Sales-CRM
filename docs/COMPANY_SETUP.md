@@ -1,10 +1,21 @@
-# Call recording — company number aur company Gmail par shift karna
+# Company number aur company Gmail par setup — shuru se ant tak
 
-Abhi (temporary) setup owner ke apne number aur apne Gmail par chal raha hai. Jab company ka SIM aur company ka
-Gmail mil jaye, tab ye steps ek baar karo. Kul samay: lagbhag 30 minute. Purani recordings aur leads CRM mein
-waise hi rahengi — kuch delete nahi hota.
+Ye guide tab ke liye hai jab company ka SIM aur company ka Gmail mil jaye. Tab tak CRM owner ke apne number aur
+apne Gmail par chalta hai. Kul samay: lagbhag 40 minute. **Naya build ya deploy nahi karna padta**, sab kuch CRM ki
+Settings aur phone se badalta hai.
 
-> Kaun kare: CRM ka **admin** (Settings tab dikhta ho). Sales walo ko sirf step 5 (phone) karna hai.
+> Kaun kare: CRM ka **admin**. Sales walo ko sirf step 5 (phone) karna hai.
+
+**Kaise chalta hai:** call → phone record karta hai → Autosync recording ko Google Drive mein daalta hai → CRM har
+2 minute mein Drive dekhta hai → number se lead pehchanta hai → AI transcript aur summary banata hai → lead ki History.
+
+**Pehle ye taiyar rakho**
+| Cheez | Kahan se |
+|---|---|
+| Company SIM wala phone | Samsung, Xiaomi/Redmi, Realme, Oppo, OnePlus (Pixel / Motorola / Nokia record nahi karte) |
+| Company Gmail | 5 GB+ khali jagah |
+| CRM ka admin login | live site |
+| Leads ki sheet | Google Sheet → File → Download → **Microsoft Excel** |
 
 ---
 
@@ -41,23 +52,51 @@ CRM → **Settings → Call Recording Setup**:
    Create → hPanel mein `GROQ_API_KEY` badlo aur app restart karo (ya setup page par paste karo agar env mein nahi hai).
    Purani key console.groq.com par **delete** kar do.
 
-## Step 5 — Har sales phone mein (5 min per phone)
-Jis phone mein company SIM hai:
-1. Phone app → Settings → **Call recording → Always** (Samsung: *Record calls automatically → All calls*).
-   Pixel / Motorola / Nokia call record nahi karte — Samsung, Xiaomi/Redmi, Realme, Oppo, OnePlus chalte hain.
-2. Play Store → **Autosync for Google Drive** → **company Gmail** se sign in.
-   (Purane phone/Gmail wala pair hata do, warna calls purane folder mein jayengi.)
-3. Folder pair banao: phone ka call-recording folder (Samsung: `Recordings/Call`, Xiaomi: `MIUI/sound_recorder/call_rec`)
-   → Drive ka `Client Calls` folder. Sync method: **Upload only**.
-4. Phone Settings → Apps → Autosync → Battery → **Unrestricted**.
-5. Leads ko phone contacts mein save **mat** karo — file ke naam mein number aana chahiye.
+## Step 5 — Har sales phone mein (10 min per phone)
+Samsung ke hisaab se likha hai; baaki phones mein naam thode alag honge.
+
+**A. Call recording**
+1. Phone app → ⋮ → Settings → **Record calls → Auto record calls → ON → All calls**.
+2. Kisi ko 20 second ki call karo. My Files → **Recordings → Call** mein file dikhni chahiye
+   (ye folder pehli recording ke baad hi banta hai; Xiaomi: `MIUI/sound_recorder/call_rec`).
+
+**B. Autosync**
+1. Purane phone/Gmail wala folder pair ho toh hata do, warna calls purane folder mein jayengi.
+2. Play Store → **Autosync for Google Drive** (MetaCtrl) → **company Gmail** se sign in.
+3. Phone Settings → search **All files access** → **Autosync → ON**. *Iske bina ek bhi file nahi jati.*
+4. Autosync → **Synced folders** → folder pair:
+   | Setting | Kya rakhna hai |
+   |---|---|
+   | Remote folder | `Client Calls` |
+   | Local folder | `Recordings/Call` (app ka apna `DriveSyncFiles` **nahi**, poora Internal storage **nahi**) |
+   | Sync method | **Upload only** (Two-way ya "Upload then delete" nahi) |
+   | Instant upload | **ON** — warna 2 ghante tak lag sakte hain |
+   | Folder pair enabled | ON |
+5. Autosync → ⋮ → Settings: mobile data allow, battery limit sabse kam, Autosync interval sabse kam.
+6. Phone Settings → Apps → Autosync → Battery **Unrestricted**, aur **Manage app if unused → OFF**.
+
+**C. 3 rule (sabko batao)**
+1. Lead ka number phone **contacts mein save mat karo** — file ke naam mein number aana chahiye.
+2. Lead **pehle CRM mein ho**, phir call karo. Normal SIM call karo, WhatsApp call record nahi hoti.
+3. Speaker OFF, shaant jagah. Awaaz saaf nahi hogi toh AI "Unclear" likhega. Customer ko bata do ki call record hoti hai.
 
 ## Step 6 — Test (5 min)
-1. Company phone se kisi lead ko 1 minute call karo.
-2. 3–5 minute baad CRM → **Call Recordings** mein call dikhni chahiye, aur lead ki History mein verdict.
-3. Na aaye toh setup page par **Check Now** dabao aur jo error dikhe uska screenshot lo.
+1. CRM → **Leads → +** se ek test number add karo (contacts mein save na ho).
+2. Company phone se us number par 1 minute saaf baat karo.
+3. Autosync mein **🔄** dabao → Drive ke `Client Calls` mein file dikhni chahiye.
+4. 3–5 minute baad CRM → **Call Recordings** aur lead ki **History** mein summary dikhni chahiye.
+5. Na aaye toh Call Recording Setup page par **Check Now** dabao aur neeche ki table dekho.
+6. Test lead kholo → sabse neeche **Delete Lead**.
 
-## Step 7 — Purana (temporary) setup band karo
+## Step 7 — Saaf shuruaat (optional)
+Purani test leads hata kar asli sheet daalni ho toh:
+1. Zarurat ho toh pehle **Leads → ⬇︎** se CSV export kar lo. **Delete ke baad wapas nahi aata.**
+2. **Settings → Delete All Leads & Calls** → `DELETE` likho → **Delete**.
+   Team, settings, Google Drive aur keys waise hi rehte hain.
+3. **Settings → Import Leads** → Excel file chuno → **Import**.
+4. **Settings → Team & Access** → callers add karo → **Auto-assign**.
+
+## Step 8 — Purana (temporary) setup band karo
 1. Purane Gmail ke Drive mein `Client Calls` folder → Share → `crm-reader@...` (purana) hatao.
 2. Purane Google Cloud project (Sales CRM) → IAM & Admin → Service accounts → `crm-reader` → Keys → purani key **delete**.
 3. Purane phone mein Autosync ka pair hata do.
@@ -69,7 +108,10 @@ Jis phone mein company SIM hai:
 |---|---|
 | Setup page: "Folder not found" | Folder robot email ke saath share nahi hua — Step 3 |
 | "Google Drive API" wala error | Step 2.2 — API enable karo (sahi project chuna ho) |
-| Call aayi par "No lead" | Phone ne file ke naam mein number nahi dala (contact save hai?) — recording kholo → *Link to a lead* |
 | "cannot read .amr files" | Phone ki recording setting mein format m4a/mp3 karo, ya us phone ke liye worker PC |
 | "free limit reached" | Groq ki daily limit — CRM khud thodi der baad aage chalta hai |
+| Drive mein file hi nahi aati | Step 5.B.3 (**All files access**), phir Autosync mein 🔄 → **Sync history** dekho |
+| Drive mein der se aati hai | Step 5.B.4 (**Instant upload**) aur battery **Unrestricted** |
+| Call contact ke naam se aayi | CRM → **Call Recordings → Calls not linked to a lead → Choose Lead** |
+| Verdict "Unclear" | Awaaz saaf nahi thi — recording khud suno aur note likho |
 | Drive full | Drive mein purani recordings delete karo — CRM mein copy alag rehti hai |
