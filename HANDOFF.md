@@ -114,6 +114,7 @@ tests/core.test.js         Unit tests for importer, scoring, pipeline rules, xls
 tests/calls.test.js        Unit tests for recording file-name parsing + local AI schema
 tests/online.test.js       Unit tests for secret encryption, Drive folder links, service-account key checks
 docs/DEPLOY_HOSTINGER.md   Step-by-step deployment
+android/                   Sales Dialer: separate Android app (Kotlin, uses the web API), not part of the web zip (.gitattributes). See android/README.md
 ```
 
 ### Data model (key ideas)
@@ -374,6 +375,18 @@ Done:
 - [x] **Due now, skipped-call delete, Ask AI layout** (2026-12-10): Today's "Due now" = follow-ups due + leads tried but not reached
       (`view=due`: stage attempted, last outcome no answer/busy/switched off, or Call button pressed 10+ min ago without a recording), also for
       attempted leads with a later call-back date; Home and the tab badge use the same list. Tested with made-up data and the real Groq key.
+      Live check of `7b62a65` done (2026-12-10): right files served, screens open, filters keep the scroll, owner used the delete, Ask AI layout right.
+- [x] **Sales Dialer 1.0, full Android app** (`android/`, 2026-12-11): own UI, **English only** (owner), no Drive, no folder picker, no WebView. Login,
+      Home, leads, lead page (stage, owner, follow-up, note, WhatsApp), SIM calling, sending queue, unknown numbers, result sheet, transcript, Ask AI, reports,
+      phone check, sign out. Uses only the existing API; the web project was not changed. APK: `deploy/sales-dialer-1.0*.apk` (git-ignored, signed).
+      Tested on an Android 14 emulator against a **mock CRM with made-up data** (Docker did not start, so not against the real server): sign-in right
+      and wrong, call → phone's file → CRM with the same bytes, a lost server answer for a recording and for a result → still one entry, offline +
+      app killed → goes on by itself, unknown number → new lead → sent, caller role.
+- [ ] **Open for the app:** (1) both voices on real phones: ask the owner for Phone check → Share report; (2) first sign-in and upload against the live
+      CRM; (3) own recorder + .m4a packing + upload worked on the emulator,
+      but its sound there is artificial: voice quality is unknown until a real phone is tried; (4) `/api/calls/*` is admin/manager only, so a **Caller's
+      recordings cannot be sent** and the app asks for the result instead. Owner decides: give the Manager role, or allow a small web change;
+      (5) transcript and AI summary come from the server in Hinglish; (6) incoming calls and calls made in another dialer are not followed.
 
 Next (in priority order):
 1. Deploy to Hostinger (follow `docs/DEPLOY_HOSTINGER.md`), create admin, import the 3 tabs, add telecallers.
@@ -523,3 +536,10 @@ My task for you now: <DESCRIBE THE TASK HERE>
   filters instead of `navigate()`, which loads the page again and scrolls to the top). New list view `due` and tool `contact_log` ("kis kis se baat hui").
   **Ask AI**: always Hinglish, never Devanagari (prompt + `romanizeTranscript` as a safety net), fixed layout (`LAYOUT` in `assistant.js`, drawn by
   `public/js/answer.js` + `ask.js`), tool times already in India time (`localTimes`). No new environment variables, no new migration.
+- **2026-12-11** — **Sales Dialer** Android test app in `android/` (Kotlin, Compose; README there). Own recorder = a small program started as the
+  phone's shell user through wireless debugging, reached over 127.0.0.1 with an HMAC handshake. Build tools and signing key are in `C:\Android`
+  (back up `C:\Android\keys`). `.gitattributes` keeps `android/` out of the Hostinger zip. No change to the web app.
+- **2026-12-11** — **Sales Dialer 1.0**: the test app became the full app (see §7 and `android/README.md`). One call = one entry: `core/Outbox.kt`
+  decides between recording OR typed result; uploads are repeated byte for byte (server dedupes by hash), results are checked in the lead's
+  history before a second try. Session encrypted with an Android Keystore key, password never stored. Live address is read at build time from
+  `C:/Android/keys/app.properties` (not in git). No change to the web app.

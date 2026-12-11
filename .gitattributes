@@ -1,0 +1,2 @@
+# The Android app is built on a PC. It does not belong in the zip for the web server (npm run bundle).
+/android export-ignore
