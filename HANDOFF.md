@@ -385,7 +385,8 @@ Done:
 - [ ] **Open for the app:** (1) both voices on real phones: ask the owner for Phone check → Share report; (2) first sign-in and upload against the live
       CRM; (3) own recorder + .m4a packing + upload worked on the emulator,
       but its sound there is artificial: voice quality is unknown until a real phone is tried; (4) `/api/calls/*` is admin/manager only, so a **Caller's
-      recordings cannot be sent** and the app asks for the result instead. Owner decides: give the Manager role, or allow a small web change;
+      recordings cannot be sent** and the app asks for the result instead. **Owner decided 2026-12-11:
+      telecallers get the Manager role** (set by the owner in Team & Access), no web change;
       (5) transcript and AI summary come from the server in Hinglish; (6) incoming calls and calls made in another dialer are not followed.
 
 Next (in priority order):
