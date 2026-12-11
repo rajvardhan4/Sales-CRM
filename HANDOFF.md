@@ -376,6 +376,9 @@ Done:
       (`view=due`: stage attempted, last outcome no answer/busy/switched off, or Call button pressed 10+ min ago without a recording), also for
       attempted leads with a later call-back date; Home and the tab badge use the same list. Tested with made-up data and the real Groq key.
       Live check of `7b62a65` done (2026-12-10): right files served, screens open, filters keep the scroll, owner used the delete, Ask AI layout right.
+- [x] **Android app 2.0 "Sales Pipeline"** (`android/`, 2026-12-12): owner wants it like the web, without Drive. Same 6 tabs and all pages of the web
+  (Home, Today, Leads, Reports, Ask AI, Settings; recordings, import, export, campaigns, team, connector, password, score levels, recording setup,
+  reset email, security log, deletes), own colours and logo, light/dark switch. Checked on an emulator with made-up data only, **not** on the live CRM or a real phone.
 - [x] **Sales Dialer 1.0, full Android app** (`android/`, 2026-12-11): own UI, **English only** (owner), no Drive, no folder picker, no WebView. Login,
       Home, leads, lead page (stage, owner, follow-up, note, WhatsApp), SIM calling, sending queue, unknown numbers, result sheet, transcript, Ask AI, reports,
       phone check, sign out. Uses only the existing API; the web project was not changed. APK: `deploy/sales-dialer-1.0*.apk` (git-ignored, signed).
@@ -544,3 +547,6 @@ My task for you now: <DESCRIBE THE TASK HERE>
   decides between recording OR typed result; uploads are repeated byte for byte (server dedupes by hash), results are checked in the lead's
   history before a second try. Session encrypted with an Android Keystore key, password never stored. Live address is read at build time from
   `C:/Android/keys/app.properties` (not in git). No change to the web app.
+- **2026-12-12** — **Android app 2.0**: name on the phone is now "Sales Pipeline" (package unchanged, so it installs over 1.0). UI follows the web on the
+  owner's wish, only colours differ. New: `ui/WorkScreens.kt`, `ui/SettingsScreens.kt`; `CrmApi.get/items/write/upload/exportLeads`. Release builds are
+  shrunk by R8 and hold only ARM code (7 MB). No change to the web app.
