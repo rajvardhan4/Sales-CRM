@@ -10,6 +10,7 @@ const { scoreLead, isJunkWebsite } = await import('../src/services/scoring.js');
 const { mapRows, normalizePhone, cleanAnswer, readSpreadsheet } = await import('../src/services/importer.js');
 const { stageAfterOutcome } = await import('../src/constants.js');
 const { dayRange } = await import('../src/services/time.js');
+const { logKeepSchema, LOG_KEEP_DAYS } = await import('../src/services/audit-retention.js');
 
 const META_HEADER = ['id', 'created_time', 'ad_id', 'ad_name', 'adset_id', 'adset_name', 'campaign_id', 'campaign_name', 'form_id', 'form_name', 'is_organic', 'platform',
   'what_is_your_current_monthly_revenue?', 'what_are_you_looking_for_help_with?', "what's_your_goal_revenue_for_your_d2c_brand?",
@@ -154,4 +155,11 @@ test('Ask AI never says "phone nahi uthaya" for a lead nobody called', async () 
   assert.match(leadResult({ call_count: 0, message_count: 0 }), /call nahi hua/);
   assert.equal(leadResult({ call_count: 0, message_count: 0, tapped_at: new Date() }), 'Call kiya, jawab nahi mila');
   assert.equal(leadResult({ call_count: 1, last_contacted_at: new Date(), last_outcome: 'no_answer' }), 'Phone nahi uthaya');
+});
+
+test('security log keeps entries only for the offered times, never under 30 days', () => {
+  for (const d of LOG_KEEP_DAYS) assert.equal(logKeepSchema.safeParse({ keep_days: d }).success, true);
+  for (const d of [1, 7, 29, -1, 31, 1000]) assert.equal(logKeepSchema.safeParse({ keep_days: d }).success, false);
+  assert.equal(logKeepSchema.safeParse({ keep_days: 30, extra: 1 }).success, false);
+  assert.ok(LOG_KEEP_DAYS.filter(Boolean).every((d) => d >= 30));
 });

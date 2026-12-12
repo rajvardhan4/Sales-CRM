@@ -24,6 +24,7 @@ import { calls } from './calls.js';
 import { mailStatus, saveMail, removeMail, MAIL_PROVIDERS } from '../services/mailer.js';
 import { requestReset, resetPassword } from '../services/password-reset.js';
 import { deleteLead, deleteCampaign, deleteUser, deleteAllData, dataCounts } from '../services/cleanup.js';
+import { auditLogInfo, saveLogKeepDays, logKeepSchema } from '../services/audit-retention.js';
 
 export const api = express.Router();
 
@@ -554,6 +555,16 @@ api.delete('/tokens/:id', ah(async (req, res) => {
   await query('UPDATE api_tokens SET revoked_at = UTC_TIMESTAMP() WHERE id = ? AND user_id = ?', [id, req.user.id]);
   await audit(req, 'api_token_revoked', 'api_token', id);
   res.json({ ok: true });
+}));
+
+// How long the Security Log keeps entries (admin). The change itself is logged and is never older than the chosen time.
+api.get('/audit/settings', requireRole('admin'), ah(async (_req, res) => res.json(await auditLogInfo())));
+
+api.put('/audit/settings', requireRole('admin'), ah(async (req, res) => {
+  const b = parse(logKeepSchema, req.body);
+  const out = await saveLogKeepDays(b.keep_days);
+  await audit(req, 'audit_retention_saved', 'settings', null, { keep_days: b.keep_days, removed: out.removed });
+  res.json(out);
 }));
 
 api.get('/audit', requireRole('admin'), ah(async (_req, res) => {

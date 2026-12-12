@@ -364,7 +364,20 @@ export async function connectorView() {
 
 export async function auditView() {
   const f = frame({ title: 'Security Log', back: { href: '#/settings', label: 'Settings' } });
-  const rows = await api('/audit');
+  const [rows, keep] = await Promise.all([api('/audit'), api('/audit/settings')]);
+  const names = { 0: 'Always', 30: '30 days', 60: '60 days', 90: '90 days', 180: '180 days', 365: '1 year' };
+  const pick = h('select', { 'aria-label': 'Keep entries for' }, keep.choices.map((d) => h('option', { value: String(d) }, names[d] || `${d} days`)));
+  pick.value = String(keep.keep_days);
+  pick.addEventListener('change', async () => {
+    pick.disabled = true;
+    try {
+      const r = await api('/audit/settings', { method: 'PUT', body: { keep_days: Number(pick.value) } });
+      toast(r.removed ? `Saved. ${r.removed} old entries deleted.` : 'Saved');
+      rerender();
+    } catch (e) { toast(e.message, 'error'); pick.value = String(keep.keep_days); } finally { pick.disabled = false; }
+  });
+  f.content.append(section('Keep entries', list(h('div', { class: 'field-row' }, h('label', {}, 'Keep for'), pick)),
+    { footer: 'Older entries are deleted by themselves, once an hour. Shortest time is 30 days, so nobody can hide what they just did.' }));
   if (!rows.length) {
     f.content.append(emptyState('shield', 'Nothing yet'));
     return f.el;

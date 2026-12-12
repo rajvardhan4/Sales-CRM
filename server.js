@@ -14,6 +14,7 @@ import { worker } from './src/routes/worker.js';
 import { sweepRecordings } from './src/services/call-analysis.js';
 import { tickCalls } from './src/services/call-pipeline.js';
 import { cleanupOldAudio } from './src/services/calls.js';
+import { cleanupAuditLog } from './src/services/audit-retention.js';
 import { ensureEnvAdmin } from './src/services/admin-login.js';
 import { HttpError } from './src/services/leads.js';
 
@@ -110,6 +111,8 @@ async function start() {
   setTimeout(() => tickCalls().catch((e) => console.error('tickCalls', e)), 20_000).unref();
   setInterval(() => tickCalls().catch((e) => console.error('tickCalls', e)), 2 * 60_000).unref();
   setInterval(() => cleanupOldAudio().catch((e) => console.error('cleanupOldAudio', e)), 60 * 60_000).unref();
+  // Security Log entries older than the time an admin chose (off unless chosen).
+  setInterval(() => cleanupAuditLog().catch((e) => console.error('cleanupAuditLog', e)), 60 * 60_000).unref();
   app.listen(config.port, () => {
     console.log(`Sales Pipeline CRM running on port ${config.port} (${config.env}) — ${config.appOrigin}`);
   });

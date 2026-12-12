@@ -376,9 +376,13 @@ Done:
       (`view=due`: stage attempted, last outcome no answer/busy/switched off, or Call button pressed 10+ min ago without a recording), also for
       attempted leads with a later call-back date; Home and the tab badge use the same list. Tested with made-up data and the real Groq key.
       Live check of `7b62a65` done (2026-12-10): right files served, screens open, filters keep the scroll, owner used the delete, Ask AI layout right.
+- [x] **Security Log keep time** (2026-12-12, owner asked): admin picks Always / 30 / 60 / 90 / 180 days / 1 year in Settings → Security Log
+  (web and app). `src/services/audit-retention.js`, `GET/PUT /api/audit/settings` (admin, zod, logged), hourly cleanup in `server.js`.
+  Shortest is 30 days so nobody can wipe their own traces. Default Always. Not yet run on real MySQL; needs a deploy to Hostinger.
+- [x] **Android app 2.3**: the keep-time choice (hidden until the CRM offers it), greeting with date that follows the phone clock, skeleton rows while loading.
 - [x] **Android app 2.2** (2026-12-12): transcripts, AI review and history notes only in Roman letters (the CRM's Hinglish version; Hindi or Urdu
   script still waiting for it is converted on the phone, Urdu roughly). Lead page shows its recordings near the top with summary and Listen. Glass look
-  (see-through cards on a soft colour background). Open: deleting Security log entries needs a server change (owner not asked yet), iPhone app needs a Mac.
+  (see-through cards on a soft colour background). Open: iPhone app needs a Mac.
 - [x] **Android app 2.1** (2026-12-12): Dialer is its own tab; the app never shows the CRM address (built in at build time; login has no address field,
   Settings and the Claude connector page show none). All buttons and the Admin, Manager and Caller views checked on the emulator with made-up data.
 - [x] **Android app 2.0 "Sales Pipeline"** (`android/`, 2026-12-12): owner wants it like the web, without Drive. Same 6 tabs and all pages of the web
@@ -557,3 +561,4 @@ My task for you now: <DESCRIBE THE TASK HERE>
   shrunk by R8 and hold only ARM code (7 MB). No change to the web app.
 - **2026-12-12** — **Android app 2.1**: Dialer tab, no CRM address anywhere in the app (owner). No change to the web app.
 - **2026-12-12** — **Android app 2.2**: Roman-letter transcripts (`roman()` in `ui/Theme.kt`), recordings on the lead page, calmer call button, glass look. No change to the web app.
+- **2026-12-12** — **Security Log keep time** chosen by admin (web + server + app 2.3); app greeting with date, skeleton loading.
