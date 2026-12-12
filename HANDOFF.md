@@ -114,7 +114,7 @@ tests/core.test.js         Unit tests for importer, scoring, pipeline rules, xls
 tests/calls.test.js        Unit tests for recording file-name parsing + local AI schema
 tests/online.test.js       Unit tests for secret encryption, Drive folder links, service-account key checks
 docs/DEPLOY_HOSTINGER.md   Step-by-step deployment
-android/                   Sales Dialer: separate Android app (Kotlin, uses the web API), not part of the web zip (.gitattributes). See android/README.md
+android/                   The Android app. Own git repo (github.com/rajvardhan4/Sales-CRM-APP), ignored by this repo. See android/README.md
 ```
 
 ### Data model (key ideas)
@@ -562,3 +562,5 @@ My task for you now: <DESCRIBE THE TASK HERE>
 - **2026-12-12** — **Android app 2.1**: Dialer tab, no CRM address anywhere in the app (owner). No change to the web app.
 - **2026-12-12** — **Android app 2.2**: Roman-letter transcripts (`roman()` in `ui/Theme.kt`), recordings on the lead page, calmer call button, glass look. No change to the web app.
 - **2026-12-12** — **Security Log keep time** chosen by admin (web + server + app 2.3); app greeting with date, skeleton loading.
+- **2026-12-12** — **App moved to its own repo** (owner): `android/` is now its own git repo, `Sales-CRM-APP` (history kept), and this repo ignores it.
+  Also fixed: the app's `data/` folder had never been committed because this repo ignores `data/`. Commit app changes inside `android/`.

@@ -17,3 +17,6 @@ deploy/
 worker/.watch-state.json
 worker/.venv/
 __pycache__/
+
+# The Android app has its own repo (Sales-CRM-APP)
+android/
